@@ -7,6 +7,7 @@ import concurrent.futures
 import glob
 import hashlib
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -48,15 +49,44 @@ ARCHIVES = [
 
 
 def find_ndk_bin() -> Path:
-    sdk = Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "ndk"
-    ndks = sorted([p for p in sdk.iterdir() if p.is_dir()])
-    if not ndks:
-        raise RuntimeError(f"No Android NDK found in {sdk}")
-    ndk = ndks[-1]
-    bin_dir = ndk / "toolchains" / "llvm" / "prebuilt" / "windows-x86_64" / "bin"
-    if not bin_dir.is_dir():
-        raise RuntimeError(f"NDK llvm bin dir not found: {bin_dir}")
-    return bin_dir
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    host_candidates = {
+        "windows": ["windows-x86_64"],
+        "linux": ["linux-x86_64"],
+        "darwin": ["darwin-x86_64", "darwin-aarch64"],
+    }.get(platform.system().lower(), ["linux-x86_64", "darwin-x86_64", "windows-x86_64"])
+
+    ndk_roots: list[Path] = []
+    for env_key in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME"):
+        val = os.environ.get(env_key)
+        if val:
+            ndk_roots.append(Path(val))
+
+    sdk_candidates: list[Path] = []
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(env_key)
+        if val:
+            sdk_candidates.append(Path(val))
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        sdk_candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
+    home = Path.home()
+    sdk_candidates.extend([home / "Android" / "Sdk", home / "Library" / "Android" / "sdk"])
+
+    for sdk in sdk_candidates:
+        ndk_dir = sdk / "ndk"
+        if ndk_dir.is_dir():
+            ndk_roots.extend(sorted((p for p in ndk_dir.iterdir() if p.is_dir()), reverse=True))
+
+    for ndk in ndk_roots:
+        for host in host_candidates:
+            bin_dir = ndk / "toolchains" / "llvm" / "prebuilt" / host / "bin"
+            if (bin_dir / f"clang{exe_suffix}").is_file():
+                return bin_dir
+
+    raise RuntimeError(
+        "Android NDK not found. Set ANDROID_NDK_HOME or ANDROID_SDK_ROOT, "
+        "or install Android NDK under the standard Android SDK directory."
+    )
 
 
 def sha256_file(path: Path) -> str:
@@ -99,10 +129,17 @@ def parse_cmake_list(cmake_text: str, var_name: str) -> list[str]:
 
 
 def main() -> None:
+    if not WW_DIR.is_dir() or not LINUX_WW_DIR.is_dir():
+        raise RuntimeError(
+            f"muse-gadget-sdk not found at {SDK_REPO}. "
+            "Clone https://github.com/facebookincubator/muse-gadget-sdk.git into downloads/muse-gadget-sdk first."
+        )
+
     ndk_bin = find_ndk_bin()
-    cc = str(ndk_bin / "clang.exe")
-    cxx = str(ndk_bin / "clang++.exe")
-    strip = str(ndk_bin / "llvm-strip.exe")
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    cc = str(ndk_bin / f"clang{exe_suffix}")
+    cxx = str(ndk_bin / f"clang++{exe_suffix}")
+    strip = str(ndk_bin / f"llvm-strip{exe_suffix}")
     target_flag = "--target=armv7a-linux-androideabi28"
     print(f"Using NDK toolchain: {ndk_bin}", flush=True)
 
@@ -110,7 +147,7 @@ def main() -> None:
     OUT_TOOLS.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="ww-ndk-") as work_str:
-        work = Path(work_str)
+        work = Path(work_str).resolve()
         src_dir = work / "src"
         obj_dir = work / "obj"
         src_dir.mkdir()
@@ -131,6 +168,14 @@ def main() -> None:
             "-mfloat-abi=softfp",
             "-ffunction-sections",
             "-fdata-sections",
+            f"-ffile-prefix-map={src_dir}=deps",
+            f"-ffile-prefix-map={work}=build",
+            f"-ffile-prefix-map={SDK_REPO}=muse-gadget-sdk",
+            f"-ffile-prefix-map={ROOT}=.",
+            f"-ffile-prefix-map={src_dir.as_posix()}=deps",
+            f"-ffile-prefix-map={work.as_posix()}=build",
+            f"-ffile-prefix-map={SDK_REPO.as_posix()}=muse-gadget-sdk",
+            f"-ffile-prefix-map={ROOT.as_posix()}=.",
             "-DNDEBUG",
             "-w",
         ]
@@ -206,6 +251,15 @@ def main() -> None:
         exports_map.write_text(
             "{\n"
             "  global:\n"
+            "    Java_jp_nuits_echomuse_wakeword_MuseWakeWordNative_*;\n"
+            "  local: *;\n"
+            "};\n",
+            encoding="utf-8",
+        )
+        cli_exports_map = obj_dir / "cli_exports.map"
+        cli_exports_map.write_text(
+            "{\n"
+            "  global:\n"
             "    ww_runner_create; ww_runner_destroy; ww_runner_reset; ww_runner_feed;\n"
             "    ww_runner_set_listening; ww_runner_set_suppressed; ww_runner_ok;\n"
             "    ww_runner_set_score_hook; muse_ww_resampler_create; muse_ww_resampler_destroy;\n"
@@ -219,29 +273,33 @@ def main() -> None:
         rsp_file = obj_dir / "objs.rsp"
         rsp_file.write_text("\n".join(Path(o).as_posix() for o in objs) + "\n", encoding="utf-8")
 
+        def link_so(out_path: Path, version_script: Path) -> None:
+            link_cmd = [
+                cxx,
+                target_flag,
+                "-shared",
+                "-static-libstdc++",
+                "-o",
+                str(out_path),
+                f"@{rsp_file}",
+                "-Wl,--gc-sections",
+                "-Wl,-O1",
+                f"-Wl,--version-script={version_script}",
+                "-Wl,-z,defs",
+                "-Wl,-z,noexecstack",
+                "-Wl,-z,relro,-z,now",
+                "-lm",
+                "-llog",
+            ]
+            res = subprocess.run(link_cmd, capture_output=True, text=True)
+            if res.returncode != 0:
+                raise RuntimeError(f"Link failed:\n{res.stderr}")
+            subprocess.run([strip, "--strip-unneeded", str(out_path)], check=True)
+
         so_out = OUT_JNILIBS / "libmuse_wakeword.so"
-        link_cmd = [
-            cxx,
-            target_flag,
-            "-shared",
-            "-static-libstdc++",
-            "-o",
-            str(so_out),
-            f"@{rsp_file}",
-            "-Wl,--gc-sections",
-            "-Wl,-O1",
-            f"-Wl,--version-script={exports_map}",
-            "-Wl,-z,defs",
-            "-Wl,-z,noexecstack",
-            "-Wl,-z,relro,-z,now",
-            "-lm",
-            "-llog",
-        ]
-        res = subprocess.run(link_cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(f"Link failed:\n{res.stderr}")
-        subprocess.run([strip, "--strip-unneeded", str(so_out)], check=True)
-        shutil.copy2(so_out, OUT_TOOLS / "libmuse_wakeword.so")
+        link_so(so_out, exports_map)
+        cli_so_out = OUT_TOOLS / "libmuse_wakeword.so"
+        link_so(cli_so_out, cli_exports_map)
 
         ww_run_out = OUT_TOOLS / "ww-run"
         cli_cmd = [
@@ -264,8 +322,8 @@ def main() -> None:
             raise RuntimeError(f"ww-run build failed:\n{res.stderr}")
         subprocess.run([strip, "--strip-unneeded", str(ww_run_out)], check=True)
 
-    print(f"SUCCESS: {so_out} ({so_out.stat().st_size} bytes)")
-    print(f"SUCCESS: {ww_run_out} ({ww_run_out.stat().st_size} bytes)")
+    print(f"SUCCESS: {so_out} ({so_out.stat().st_size:,} bytes)")
+    print(f"SUCCESS: {ww_run_out} ({ww_run_out.stat().st_size:,} bytes)")
 
 
 if __name__ == "__main__":

@@ -350,19 +350,10 @@ class MainActivity : Activity() {
     }
 
     private fun ensureScreenUnlockedAndAwake() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-            val km = getSystemService(KeyguardManager::class.java)
-            km?.requestDismissKeyguard(this, null)
-        }
-        @Suppress("DEPRECATION")
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-        )
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onResume() {
@@ -435,10 +426,15 @@ class MainActivity : Activity() {
     }
 
     private fun requestRuntimePermissionsIfNeeded() {
-        val needed = listOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val required = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_ADVERTISE)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        val needed = required.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
         if (needed.isNotEmpty()) {
             requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
@@ -867,8 +863,14 @@ class MainActivity : Activity() {
     private fun updateClockText() {
         if (!::clockTextView.isInitialized) return
         val now = LocalDateTime.now()
-        clockTextView.text = TIME_FMT.format(now)
-        dateTextView.text = DATE_FMT.format(now)
+        val timeText = TIME_FMT.format(now)
+        val dateText = DATE_FMT.format(now)
+        if (clockTextView.text.toString() != timeText) {
+            clockTextView.text = timeText
+        }
+        if (dateTextView.text.toString() != dateText) {
+            dateTextView.text = dateText
+        }
     }
 
     private fun scheduleAutoScrollResume() {
