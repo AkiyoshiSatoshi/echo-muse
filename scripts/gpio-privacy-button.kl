@@ -1,0 +1,7 @@
+# Amazon Echo Show 5 (2nd Gen / cronos) top privacy / mic-mute button keylayout.
+# Install to /system/usr/keylayout/gpio-privacy-button.kl (mode 0644, root:root, u:object_r:system_file:s0).
+#
+# Hardware flip-flop (gpio-privacy-state / SW_MUTE_DEVICE) handles physical microphone ADC cutoff + red LED.
+# Stock Generic.kl maps scancode 116 to POWER, which turns off/locks the display whenever toggling mic mute.
+# Mapping 116 to WAKEUP wakes the display if asleep and never puts the display to sleep when toggling mute.
+key 116   WAKEUP
