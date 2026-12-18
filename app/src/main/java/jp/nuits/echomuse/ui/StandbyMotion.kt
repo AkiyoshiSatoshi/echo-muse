@@ -28,6 +28,7 @@ internal class StandbyMotion(
     }
 
     fun stop() {
+        panel.animate().cancel()
         if (animator.isStarted) animator.end()
         held = false
         nextWalk = 0L

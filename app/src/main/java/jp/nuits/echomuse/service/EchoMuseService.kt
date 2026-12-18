@@ -1,5 +1,6 @@
 package jp.nuits.echomuse.service
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,7 +13,6 @@ import android.content.pm.PackageManager
 import android.media.AudioRecord
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -139,6 +139,7 @@ data class EchoMuseUiState(
         get() = setupOverrideStep ?: if (!hasSdkToken) 1 else if (!isPaired) 2 else 3
 }
 
+@SuppressLint("StaticFieldLeak")
 object EchoMuseRuntime {
     private const val TAG = "EchoMuse"
     private val runtimeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -1584,7 +1585,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         return DeviceDescription(
             nodeId = nodeId,
             displayName = "Echo Show 5",
-            version = "0.1.0",
+            version = MuseApi.APP_VERSION,
             modelId = "echo-show-5-cronos",
             modelName = "Amazon Echo Show 5 2nd Gen",
             guide = DEVICE_GUIDE_MD,
@@ -1649,7 +1650,6 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     val frameShorts = ShortArray(RealtimeVoiceCall.FRAME_SAMPLES) // 960 samples @ 24 kHz = 40 ms
                     var zeroFrames = 0
                     var consecutiveReadErrors = 0
-                    var tick = 0
 
                     while (isActive && _state.value.hasMicPermission) {
                         var readTotal = 0
@@ -1678,14 +1678,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         if (readTotal <= 0) continue
 
                         val nowElapsed = SystemClock.elapsedRealtime()
-                        val rms = AndroidMic24kCapture.shortRms(frameShorts, readTotal)
                         if (AndroidMic24kCapture.isPureDigitalSilence(frameShorts, readTotal)) {
                             zeroFrames = (zeroFrames + 1).coerceAtMost(1000)
                         } else {
                             zeroFrames = 0
                         }
                         val hwMuted = zeroFrames >= 15 // >= 0.6s pure zero samples from privacy FPGA gate
-                        val muteChanged = hwMuted != _state.value.hardwareMicMuted
 
                         val callActive = isCallActive
                         if (callActive) {
@@ -1709,14 +1707,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                             woke = detector.feed24k(frameShorts, readTotal)
                         }
 
-                        tick += 1
-                        if (tick % 5 == 0 || woke || muteChanged) {
-                            val score = if (shouldDetect) detector.takePeakScore() else 0f
+                        val cur = _state.value
+                        if (woke || cur.wakeListeningActive != shouldDetect || cur.hardwareMicMuted != hwMuted) {
+                            val score = if (woke) detector.takePeakScore() else 0f
                             _state.update { s ->
                                 s.copy(
-                                    wakeListeningActive = shouldDetect && !inCooldown,
+                                    wakeListeningActive = shouldDetect,
                                     hardwareMicMuted = hwMuted,
-                                    micRms = if (callActive) s.micRms else rms,
                                     lastWakeScore = if (score > 0f) score else s.lastWakeScore,
                                 )
                             }
@@ -1767,11 +1764,7 @@ class EchoMuseService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, EchoMuseService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
     }
 
@@ -1828,7 +1821,6 @@ class AdminCommandReceiver : BroadcastReceiver() {
         const val ACTION_START_CALL = "jp.nuits.echomuse.ACTION_START_CALL"
         const val ACTION_HANGUP = "jp.nuits.echomuse.ACTION_HANGUP"
         const val ACTION_TOGGLE_WAKEWORD = "jp.nuits.echomuse.ACTION_TOGGLE_WAKEWORD"
-        const val ACTION_OPEN_SETTINGS = "jp.nuits.echomuse.ACTION_OPEN_SETTINGS"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {

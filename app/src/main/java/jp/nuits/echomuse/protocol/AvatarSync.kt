@@ -213,10 +213,12 @@ object AvatarSync {
         val wakingUrl = pickAppearanceUrl(videoVariants?.optJSONObject("waking"))
         val workingUrl = pickAppearanceUrl(videoVariants?.optJSONObject("working"))
 
-        Log.i(
-            TAG,
-            "Identity synced rev=$revision (cached=${existing.revision}) still=${stillUrl != null} idle=${idleUrl != null} waking=${wakingUrl != null} working=${workingUrl != null}"
-        )
+        if (revision != existing.revision || !existing.hasAnyMedia) {
+            Log.i(
+                TAG,
+                "Identity synced rev=$revision (cached=${existing.revision}) still=${stillUrl != null} idle=${idleUrl != null} waking=${wakingUrl != null} working=${workingUrl != null}"
+            )
+        }
 
         val dir = avatarDir(baseDir)
         dir.mkdirs()

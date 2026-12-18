@@ -19,6 +19,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
@@ -47,10 +48,8 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        val firstDone = java.util.concurrent.CountDownLatch(1)
         probeThread = Thread({
             onlineCached = checkTcpReachable()
-            firstDone.countDown()
             while (running.get()) {
                 try {
                     Thread.sleep(10_000L)
@@ -63,10 +62,6 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         }, "setup-net-probe").apply {
             isDaemon = true
             start()
-        }
-        try {
-            firstDone.await(2000L, java.util.concurrent.TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
         }
     }
 
@@ -89,6 +84,7 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
     override fun currentSsid(): String? {
         return try {
@@ -117,7 +113,7 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
 class AndroidBlePairingServer(
     private val context: Context,
     private val store: GadgetStateStore,
-    private val version: String = "0.1.0",
+    private val version: String = MuseApi.APP_VERSION,
     private val onStatusUpdate: (String) -> Unit,
     private val onPairedSuccess: (SavedPairing) -> Unit,
     private val onClosed: (String) -> Unit,
@@ -139,6 +135,9 @@ class AndroidBlePairingServer(
 
     @Volatile
     private var notifying: Boolean = false
+
+    @Volatile
+    private var lastTxValue: ByteArray = ByteArray(0)
 
     private val stopped = AtomicBoolean(false)
     private val setupNet = AndroidSetupNetwork(context)
@@ -162,10 +161,17 @@ class AndroidBlePairingServer(
                     return
                 }
             }
-            ch.value = pkt
+            lastTxValue = pkt
             if (notifying) {
                 try {
-                    srv.notifyCharacteristicChanged(dev, ch, false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        srv.notifyCharacteristicChanged(dev, ch, false, pkt)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        ch.value = pkt
+                        @Suppress("DEPRECATION")
+                        srv.notifyCharacteristicChanged(dev, ch, false)
+                    }
                 } catch (_: Exception) {
                 }
             }
@@ -197,6 +203,7 @@ class AndroidBlePairingServer(
     fun start(timeoutSeconds: Int = 600): GadgetIdentity {
         val bt = adapter ?: throw IllegalStateException("Bluetoothアダプターが見つかりません")
         if (!bt.isEnabled) {
+            @Suppress("DEPRECATION")
             bt.enable()
             Thread.sleep(800L)
         }
@@ -267,7 +274,7 @@ class AndroidBlePairingServer(
                 offset: Int,
                 characteristic: BluetoothGattCharacteristic,
             ) {
-                val v = characteristic.value ?: ByteArray(0)
+                val v = lastTxValue
                 val slice = if (offset < v.size) v.copyOfRange(offset, v.size) else ByteArray(0)
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
             }

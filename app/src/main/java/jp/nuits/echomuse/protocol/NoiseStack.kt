@@ -636,6 +636,7 @@ object NoiseXX {
 
     class CipherState {
         private val lock = ReentrantLock()
+        private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         private var key: SecretKeySpec? = null
         private var nonce = 0L
         private var poisoned = false
@@ -656,7 +657,6 @@ object NoiseXX {
             }
             val n = nonce++
             try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, k, GCMParameterSpec(128, buildNonceIv(n)))
                 cipher.updateAAD(ad)
                 cipher.doFinal(plaintext)
@@ -675,7 +675,6 @@ object NoiseXX {
             }
             val n = nonce++
             try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, buildNonceIv(n)))
                 cipher.updateAAD(ad)
                 cipher.doFinal(ciphertext)

@@ -55,6 +55,7 @@ data class TokenRefreshAnswer(
 )
 
 object MuseApi {
+    const val APP_VERSION = "0.1.0"
     const val FETCH_PATH = "/fetch_vms"
     const val REFRESH_PATH = "/device_token/refresh"
     const val WAKE_PATH = "/vm/wake"
@@ -73,7 +74,7 @@ object MuseApi {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    fun userAgent(): String = "musegadget/0.1.0 (Amazon Echo Show 5 2nd Gen; Android 11 armv7l)"
+    fun userAgent(): String = "musegadget/$APP_VERSION (Amazon Echo Show 5 2nd Gen; Android 11 armv7l)"
 
     fun vmSessionId(vm: MuseVmEntry): String {
         if (vm.vmId.isNotEmpty()) return vm.vmId
