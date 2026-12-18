@@ -17,6 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import jp.nuits.echomuse.protocol.LinkSession
 import jp.nuits.echomuse.protocol.NoiseHeader
 import jp.nuits.echomuse.protocol.RealtimeVoiceCall
+import jp.nuits.echomuse.protocol.SpeechActivity
+import jp.nuits.echomuse.protocol.CallSilenceTimer
 import jp.nuits.echomuse.protocol.VoicePcmSink
 import jp.nuits.echomuse.protocol.VoicePcmSource
 import org.json.JSONObject
@@ -452,17 +454,15 @@ class RtcMediaSession(
     }
 }
 
-class RealtimeVideoCall(
+internal class RealtimeVideoCall(
     private val session: LinkSession,
     private val deviceId: String,
     private val videoSink: VideoH264Sink,
     private val threadId: String? = null,
     private val halfDuplex: Boolean = true,
-    private val micThreshold: Int = 250,
-    private val idleTimeoutSec: Double = 45.0,
+    private val silenceTimer: CallSilenceTimer,
     private val overallTimeoutSec: Double = 300.0,
     private val mediaTimeoutSec: Double = 12.0,
-    private val speechTimeoutSec: Double? = null,
     private val onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
     private val onEvent: (VideoCallEvent) -> Unit = {},
 ) {
@@ -474,9 +474,6 @@ class RealtimeVideoCall(
         private const val SETTLE_MS = 200L
         private const val ECHO_TAIL_MS = 300L
         private const val REPLY_ACTIVITY_RMS = 300
-        private const val SPEECH_RMS = 300
-        private const val ACTIVITY_SPEECH_RMS = 450
-        private const val ACTIVITY_CONSECUTIVE_FRAMES = 4 // >= 80ms sustained speech to reset idle timer
         private const val CATCH_UP_RATE = 3.0
         private val ISO_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
     }
@@ -498,10 +495,6 @@ class RealtimeVideoCall(
 
     @Volatile
     private var playingUntilMs = 0L
-    @Volatile
-    private var lastActivityMs = System.currentTimeMillis()
-    @Volatile
-    private var callerOrMuseActive = false
     @Volatile
     private var videoStarted = false
 
@@ -626,8 +619,6 @@ class RealtimeVideoCall(
                 )
                 media = rtc
                 val transport = rtc.connect(this, timeoutMs = 15_000L)
-                val readyAtMs = System.currentTimeMillis()
-                lastActivityMs = readyAtMs
                 onEvent(VideoCallEvent.Connected(transport))
 
                 val done = CompletableDeferred<String>()
@@ -650,10 +641,8 @@ class RealtimeVideoCall(
                     }
                 }
                 val watchJob = launch(Dispatchers.IO) {
-                    val speechLimitMs = speechTimeoutSec?.let { (it * 1000).toLong() }
                     val mediaLimitMs = (mediaTimeoutSec * 1000).toLong()
                     val overallLimitMs = (overallTimeoutSec * 1000).toLong()
-                    val idleLimitMs = (idleTimeoutSec * 1000).toLong()
                     while (isActive) {
                         if (!session.isOwned()) {
                             done.complete("unpaired")
@@ -672,11 +661,8 @@ class RealtimeVideoCall(
                             done.complete("overall_timeout")
                             return@launch
                         }
-                        if (speechLimitMs != null && !callerOrMuseActive && now - readyAtMs >= speechLimitMs) {
-                            done.complete("no_speech")
-                            return@launch
-                        }
-                        if (now >= playingUntilMs && sink.queuedBytes == 0 && now - lastActivityMs >= idleLimitMs) {
+                        val playing = now < playingUntilMs || synchronized(playbackLock) { playbackQueue.any { it.second } }
+                        if (silenceTimer.expired(playing)) {
                             done.complete("idle_timeout")
                             return@launch
                         }
@@ -759,9 +745,6 @@ class RealtimeVideoCall(
             val end = (offset + FRAME_24K_BYTES).coerceAtMost(pcm24.size)
             val part = pcm24.copyOfRange(offset, end)
             val audible = pcmRms(part) > REPLY_ACTIVITY_RMS
-            if (audible) {
-                callerOrMuseActive = true
-            }
             synchronized(playbackLock) {
                 while (playbackQueue.isNotEmpty() && playbackBytes + part.size > MAX_PLAYBACK_BYTES) {
                     val dropped = playbackQueue.removeFirst()
@@ -810,8 +793,6 @@ class RealtimeVideoCall(
             val heldMs = (pendingBytes * 1000L) / (RealtimeVoiceCall.SAMPLE_RATE * 2L)
             if (audible) {
                 playingUntilMs = maxOf(playingUntilMs, now + heldMs + SETTLE_MS)
-                lastActivityMs = now
-                callerOrMuseActive = true
             }
             val speakingNow = audible || now < playingUntilMs
             if (speakingNow != reportedSpeaking || speakingNow) {
@@ -825,8 +806,7 @@ class RealtimeVideoCall(
         val pending = ByteArrayOutputStream()
         val silence = ByteArray(FRAME_48K_BYTES)
         var deadline = System.currentTimeMillis()
-        var lastSpeechMs = 0L
-        var consecutiveActivityFrames = 0
+        val activity = SpeechActivity(20L)
 
         while (true) {
             val pcm24 = source.nextFrame() ?: break
@@ -841,23 +821,10 @@ class RealtimeVideoCall(
                 val gated = halfDuplex && (now < (playingUntilMs + ECHO_TAIL_MS) || (sinkRef?.queuedBytes ?: 0) > 0 && now < playingUntilMs)
                 val rms = if (gated) 0 else pcmRms(frame)
                 if (gated) {
-                    consecutiveActivityFrames = 0
+                    activity.reset()
                     frame = silence
                 } else {
-                    if (rms >= maxOf(SPEECH_RMS, micThreshold)) {
-                        lastSpeechMs = now
-                    } else if (micThreshold > 0 && rms < micThreshold && now - lastSpeechMs > 400L) {
-                        frame = silence
-                    }
-                    if (rms >= maxOf(ACTIVITY_SPEECH_RMS, micThreshold)) {
-                        consecutiveActivityFrames += 1
-                        if (consecutiveActivityFrames >= ACTIVITY_CONSECUTIVE_FRAMES) {
-                            lastActivityMs = now
-                            callerOrMuseActive = true
-                        }
-                    } else {
-                        consecutiveActivityFrames = 0
-                    }
+                    if (activity.update(rms)) silenceTimer.speech()
                     onEvent(VideoCallEvent.AudioLevel(rms, false))
                 }
                 if (!session.isOwned()) throw IOException("pairing gone")

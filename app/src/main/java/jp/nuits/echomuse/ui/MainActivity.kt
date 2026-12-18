@@ -1,6 +1,7 @@
 package jp.nuits.echomuse.ui
 
 import android.Manifest
+import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
@@ -13,6 +14,8 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
@@ -88,7 +91,18 @@ class PerimeterFrameView(context: android.content.Context) : View(context) {
     private val strokeWidthPx = dp(9f)
     private var mode: SignalMode = SignalMode.OFF
     private var dimFactor: Float = 1f
+    private var countdownEnd = 0L
+    private val border = Path()
+    private val remainingBorder = Path()
+    private val measure = PathMeasure()
     private var phaseStartMs = System.currentTimeMillis()
+
+    fun setCountdown(seconds: Int) {
+        if (seconds == 0 && countdownEnd == 0L) return
+        if (seconds > 0 && countdownEnd != 0L) return
+        countdownEnd = if (seconds == 0) 0L else android.os.SystemClock.uptimeMillis() + seconds * 1000L
+        invalidate()
+    }
 
     fun setSignal(newMode: SignalMode, nightDim: Boolean) {
         val changed = mode != newMode || dimFactor != (if (nightDim) 0.55f else 1f)
@@ -128,6 +142,20 @@ class PerimeterFrameView(context: android.content.Context) : View(context) {
         val alpha = (255 * pulse * dimFactor).toInt().coerceIn(40, 255)
         strokePaint.strokeWidth = strokeWidthPx
         strokePaint.color = (baseColor and 0x00FFFFFF) or (alpha shl 24)
+        if (countdownEnd != 0L && mode == SignalMode.LISTENING) {
+            val fraction = ((countdownEnd - android.os.SystemClock.uptimeMillis()) / 5000f).coerceIn(0f, 1f)
+            border.rewind()
+            border.addRoundRect(rect, dp(10f), dp(10f), Path.Direction.CW)
+            measure.setPath(border, true)
+            remainingBorder.rewind()
+            measure.getSegment(0f, measure.length * fraction, remainingBorder, true)
+            strokePaint.color = 0x40FFD38A
+            canvas.drawPath(border, strokePaint)
+            strokePaint.color = 0xFFFFD38A.toInt()
+            canvas.drawPath(remainingBorder, strokePaint)
+            if (fraction > 0f) postInvalidateDelayed(33L)
+            return
+        }
         canvas.drawRoundRect(rect, dp(10f), dp(10f), strokePaint)
 
         if (mode == SignalMode.THINKING) {
@@ -168,9 +196,9 @@ class StageVisualizerView(context: android.content.Context) : View(context) {
 
         when (phase) {
             CallPhase.LISTENING -> {
-                paint.color = 0xFF00D4FF.toInt()
-                val barW = dp(18f)
-                val gap = dp(14f)
+                paint.color = Color.WHITE
+                val barW = dp(9f)
+                val gap = dp(9f)
                 val maxH = dp(112f).coerceAtMost(height * 0.78f)
                 val minH = dp(22f)
                 val weights = floatArrayOf(0.55f, 0.85f, 1.0f, 0.82f, 0.52f)
@@ -219,13 +247,15 @@ class MainActivity : Activity() {
     private lateinit var dimScrimView: View
 
     // Mode containers
-    private lateinit var standbyContainer: LinearLayout
-    private lateinit var callContainer: LinearLayout
-    private lateinit var setupContainer: LinearLayout
+    private lateinit var standbyContainer: FrameLayout
+    private lateinit var callContainer: FrameLayout
+    private lateinit var setupContainer: FrameLayout
     private lateinit var settingsOverlay: FrameLayout
 
     // Standby views
-    private lateinit var statusPillView: TextView
+    private lateinit var micState: TextView
+    private lateinit var talk: TextView
+    private lateinit var walk: StandbyMotion
     private lateinit var clockTextView: TextView
     private lateinit var dateTextView: TextView
     private lateinit var pinnedNoticeView: TextView
@@ -233,34 +263,28 @@ class MainActivity : Activity() {
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
     private lateinit var standbyAvatarVideo: TextureView
-    private lateinit var standbyCenterPrompt: LinearLayout
     private lateinit var standbyPrimaryTitle: TextView
-    private lateinit var standbyPrimarySub: TextView
-    private lateinit var standbyHeroPill: TextView
-    private lateinit var standbyWakeToggleBtn: TextView
 
-    // Call views
     private lateinit var callHeaderText: TextView
-    private lateinit var callBodyFrame: FrameLayout
     private lateinit var callLiveVideoView: TextureView
     private lateinit var callAvatarImage: ImageView
     private lateinit var stageVisualizer: StageVisualizerView
     private lateinit var captionScrollView: ScrollView
     private lateinit var captionTextView: TextView
     private lateinit var jumpLatestBtn: TextView
-    private lateinit var bargeInBtn: LinearLayout
-    private lateinit var bargeInTitle: TextView
-    private lateinit var bargeInSub: TextView
-    private lateinit var hangupBtn: LinearLayout
+    private lateinit var bargeInBtn: TextView
+    private lateinit var callName: TextView
+    private lateinit var callMode: TextView
 
     // Avatar & live H.264 media state
     private var loadedStillKey: String? = null
     private var loadedStillBitmap: Bitmap? = null
-    private var standbySurface: Surface? = null
-    private var standbyPlayer: MediaPlayer? = null
-    private var standbyPlayingClipKey: String? = null
-    private var standbyClipVideoW: Int = 0
-    private var standbyClipVideoH: Int = 0
+    private lateinit var callAvatarVideo: TextureView
+    private var clipPlayer: MediaPlayer? = null
+    private var clipTarget: TextureView? = null
+    private var playingClip: File? = null
+    private var playingAssets: AvatarAssets? = null
+    private var resumed = false
     private var callLiveSurface: Surface? = null
     private var lastLiveVideoW: Int = 0
     private var lastLiveVideoH: Int = 0
@@ -268,20 +292,19 @@ class MainActivity : Activity() {
     // Setup views
     private lateinit var setupStepHeader: TextView
     private lateinit var setupCloseBtn: TextView
-    private lateinit var setupLeftCard: LinearLayout
-    private lateinit var setupLeftTitle: TextView
-    private lateinit var setupLeftBody: TextView
+    private lateinit var setupTitle: TextView
+    private lateinit var setupStatus: TextView
     private lateinit var setupPrimaryBtn: TextView
     private lateinit var setupSecondaryBtn: TextView
-    private lateinit var setupRightCard: LinearLayout
-    private lateinit var setupRightTitle: TextView
-    private lateinit var setupRightBody: TextView
+    private lateinit var setupHelpTitle: TextView
+    private lateinit var setupHelp: TextView
 
     // Settings views
-    private lateinit var setCardTokenBody: TextView
-    private lateinit var setCardPairBody: TextView
-    private lateinit var setCardWakeBody: TextView
-    private lateinit var setCardDisplayBody: TextView
+    private lateinit var tokenStatus: TextView
+    private lateinit var pairStatus: TextView
+    private lateinit var wakeSwitch: android.widget.Switch
+    private lateinit var modeButtons: List<TextView>
+    private lateinit var sensitivityButtons: Map<WakeSensitivity, TextView>
 
     private var userScrolledUp = false
     private var lastAutoScrollResetJob: Job? = null
@@ -289,7 +312,7 @@ class MainActivity : Activity() {
 
     companion object {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
-        private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日 (E)", Locale.JAPANESE)
+        private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
     }
 
@@ -313,6 +336,8 @@ class MainActivity : Activity() {
         clockJob = uiScope.launch {
             while (isActive) {
                 updateClockText()
+                walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
+                    EchoMuseRuntime.state.value.nightDimEnabled)
                 delay(1000L)
             }
         }
@@ -342,6 +367,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        renderState(EchoMuseRuntime.state.value)
         applyImmersiveFullscreen()
         EchoMuseRuntime.refreshPermissions()
     }
@@ -384,17 +411,17 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
         super.onPause()
-        releaseStandbyPlayer()
+        walk.stop()
+        releaseClip()
     }
 
     override fun onDestroy() {
-        releaseStandbyPlayer()
+        releaseClip()
         EchoMuseRuntime.attachVideoSurface(null)
         callLiveSurface?.release()
         callLiveSurface = null
-        standbySurface?.release()
-        standbySurface = null
         clockJob?.cancel()
         uiScope.cancel()
         super.onDestroy()
@@ -427,7 +454,7 @@ class MainActivity : Activity() {
 
     private fun buildLayout() {
         rootFrame = FrameLayout(this).apply {
-            setBackgroundColor(0xFF0B0E14.toInt())
+            setBackgroundColor(0xFF11172E.toInt())
         }
 
         standbyContainer = buildStandbyLayout()
@@ -453,654 +480,337 @@ class MainActivity : Activity() {
         updateClockText()
     }
 
-    private fun buildStandbyLayout(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+    private val mint = 0xFF9AF4E3.toInt()
+    private val ink = 0xFF072E36.toInt()
 
-            // Left pane (46%): status pill + 66sp clock + date + settings/night buttons
-            val left = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 0.46f).apply {
-                    marginEnd = dp(14)
-                }
-
-                statusPillView = TextView(context).apply {
-                    textSize = 15f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFFE2E8F0.toInt())
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
-                    background = roundedBg(0xFF161D2A.toInt(), dp(20).toFloat(), 0xFF283548.toInt(), dp(1))
-                    minHeight = dp(44)
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                addView(statusPillView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-
-                val clockBox = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-
-                    clockTextView = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 66f)
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        fontFeatureSettings = "tnum"
-                        setTextColor(0xFFF8FAFC.toInt())
-                        includeFontPadding = false
-                    }
-                    addView(clockTextView)
-
-                    dateTextView = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                        setTextColor(0xFF94A3B8.toInt())
-                    }
-                    addView(dateTextView)
-
-                    pinnedNoticeView = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                        setTextColor(0xFF38BDF8.toInt())
-                        maxLines = 2
-                        visibility = View.GONE
-                        setPadding(0, dp(4), 0, 0)
-                    }
-                    addView(pinnedNoticeView)
-                }
-                addView(clockBox)
-
-                val bottomRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-
-                    val settingsBtn = TextView(context).apply {
-                        text = "⚙  設定"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFCBD5E1.toInt())
-                        gravity = Gravity.CENTER
-                        background = roundedBg(0xFF161D2A.toInt(), dp(14).toFloat(), 0xFF334155.toInt(), dp(1))
-                        setOnClickListener {
-                            settingsOverlay.visibility = View.VISIBLE
-                        }
-                    }
-                    addView(settingsBtn, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                        marginEnd = dp(8)
-                    })
-
-                    standbyNightBtn = TextView(context).apply {
-                        text = "🌙  減光"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFCBD5E1.toInt())
-                        gravity = Gravity.CENTER
-                        background = roundedBg(0xFF161D2A.toInt(), dp(14).toFloat(), 0xFF334155.toInt(), dp(1))
-                        setOnClickListener {
-                            EchoMuseRuntime.toggleNightDim()
-                        }
-                    }
-                    addView(standbyNightBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
-                }
-                addView(bottomRow)
-            }
-            addView(left)
-
-            // Right hero stage (54%): Live Muse Character (idle MP4 / still portrait) + Wake-word toggle
-            val right = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 0.54f)
-
-                standbyPrimaryCard = FrameLayout(context).apply {
-                    background = roundedBg(0xFF000000.toInt(), dp(18).toFloat(), 0xFF00D4FF.toInt(), dp(2))
-                    clipToOutline = true
-                    outlineProvider = roundedOutline(dp(18).toFloat())
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply {
-                        bottomMargin = dp(10)
-                    }
-
-                    standbyAvatarImage = ImageView(context).apply {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setBackgroundColor(Color.BLACK)
-                        visibility = View.GONE
-                    }
-                    addView(standbyAvatarImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                    standbyAvatarVideo = TextureView(context).apply {
-                        visibility = View.GONE
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                standbySurface?.release()
-                                standbySurface = Surface(st)
-                                val state = EchoMuseRuntime.state.value
-                                if (state.effectiveStage == ScreenStage.STANDBY && state.errorSeverity == ErrorSeverity.NONE) {
-                                    state.avatarAssets.idleClip?.let { clip ->
-                                        idleCacheKey(state.avatarAssets)?.let { key -> startStandbyClip(clip, key) }
-                                    }
-                                }
-                            }
-
-                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                if (standbyClipVideoW > 0 && standbyClipVideoH > 0) {
-                                    applyAspectFitMatrix(standbyAvatarVideo, standbyClipVideoW, standbyClipVideoH)
-                                }
-                            }
-
-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                releaseStandbyPlayer()
-                                standbySurface?.release()
-                                standbySurface = null
-                                return true
-                            }
-
-                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                        }
-                    }
-                    addView(standbyAvatarVideo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                    standbyCenterPrompt = LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER
-                        setPadding(dp(14), dp(12), dp(14), dp(12))
-
-                        standbyPrimaryTitle = TextView(context).apply {
-                            text = "🎤  タップして話す"
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextColor(0xFFF8FAFC.toInt())
-                            gravity = Gravity.CENTER
-                        }
-                        addView(standbyPrimaryTitle)
-
-                        standbyPrimarySub = TextView(context).apply {
-                            text = "\"Hey Muse\" でもハンズフリー開始"
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                            setTextColor(0xFF7DD3FC.toInt())
-                            gravity = Gravity.CENTER
-                            setPadding(0, dp(6), 0, 0)
-                        }
-                        addView(standbyPrimarySub)
-                    }
-                    addView(standbyCenterPrompt, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                    standbyHeroPill = TextView(context).apply {
-                        text = "🎤  タップして話す"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFE0F2FE.toInt())
-                        setPadding(dp(12), dp(5), dp(12), dp(5))
-                        background = roundedBg(0xAA0B1320.toInt(), dp(14).toFloat(), 0x8800D4FF.toInt(), dp(1))
-                        visibility = View.GONE
-                    }
-                    addView(
-                        standbyHeroPill,
-                        FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                            bottomMargin = dp(8)
-                        },
-                    )
-                }
-                addView(standbyPrimaryCard)
-
-                standbyWakeToggleBtn = TextView(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    setSingleLine(true)
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
-                    setOnClickListener {
-                        val st = EchoMuseRuntime.state.value
-                        if (android.os.SystemClock.elapsedRealtime() >= st.postHangupGuardUntilElapsedMs) {
-                            EchoMuseRuntime.setWakeWordEnabled(!st.wakeWordEnabled)
-                        }
-                    }
-                }
-                addView(standbyWakeToggleBtn, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
-            }
-            addView(right)
-        }
+    private fun label(value: String, size: Int, bold: Boolean = false) = TextView(this).apply {
+        text = value
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, size.toFloat())
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    private fun buildCallLayout(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+    private fun TextView.icon(id: Int, size: Int, color: Int = Color.WHITE) {
+        val image = getDrawable(id)!!.mutate()
+        image.setTint(color)
+        image.setBounds(0, 0, size, size)
+        compoundDrawablePadding = 10
+        setCompoundDrawables(image, null, null, null)
+    }
+
+    // Pixel coordinates match the fixed 960 x 480 Echo Show panel.
+    private fun FrameLayout.place(view: View, x: Int, y: Int, w: Int, h: Int) {
+        addView(view, FrameLayout.LayoutParams(w, h).apply { leftMargin = x; topMargin = y })
+    }
+
+    private fun roundButton(id: Int, description: String, action: () -> Unit) = label("", 1).apply {
+        background = roundedBg(0x12FFFFFF, 27f, 0x2BFFFFFF, 1)
+        icon(id, 26)
+        setPadding(14, 0, 14, 0)
+        contentDescription = description
+        setOnClickListener { action() }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) walk.touch(true)
+        val handled = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            walk.touch(false)
+        }
+        return handled
+    }
+
+    private fun buildStandbyLayout() = FrameLayout(this).apply {
+        val lake = ImageView(context).apply {
+            setImageResource(R.drawable.lake)
+            scaleType = ImageView.ScaleType.FIT_XY
+            translationX = 55f
+        }
+        place(lake, -67, -34, 1094, 548)
+        val shade = View(context).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0x000A1536, 0x9E0A1536.toInt(), 0xBB0B1639.toInt()))
+            alpha = 0f
+        }
+        place(shade, 240, 0, 720, 480)
+        val panel = FrameLayout(context).apply { clipChildren = false }
+        addView(panel, MATCH_PARENT, MATCH_PARENT)
+        val brand = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Echo Muse", 24, true).apply { icon(R.drawable.ic_wave, 34, mint) })
+            micState = label("", 17, true).apply { setPadding(12, 0, 0, 0) }
+            addView(micState)
+        }
+        panel.place(brand, 40, 28, 310, 54)
+        standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") { EchoMuseRuntime.toggleNightDim() }
+        panel.place(standbyNightBtn, 356, 28, 54, 54)
+        val gear = roundButton(R.drawable.ic_gear, "設定") {
+            walk.stop()
+            renderSettings(EchoMuseRuntime.state.value)
+            settingsOverlay.visibility = View.VISIBLE
+        }
+        panel.place(gear, 424, 28, 54, 54)
+        val clock = FrameLayout(context).apply {
+            clockTextView = label("", 144).apply {
+                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                letterSpacing = -0.04f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            }
+            place(clockTextView, 0, 0, 420, 170)
+            dateTextView = label("", 26).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            place(dateTextView, 9, 157, 410, 42)
+            pinnedNoticeView = label("", 17).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            place(pinnedNoticeView, 9, 200, 426, 56)
+        }
+        panel.place(clock, 35, 105, 440, 256)
+        clock.pivotY = 105f
+        clock.pivotX = 172f
+        val portrait = FrameLayout(context).apply {
+            background = roundedBg(0x17FFFFFF, 224f)
+        }
+        panel.place(portrait, 496, 16, 448, 448)
+        val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 214f) }
+        portrait.place(rim, 10, 10, 428, 428)
+        standbyPrimaryCard = object : FrameLayout(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+                    kotlin.math.hypot(event.x - width / 2f, event.y - height / 2f) > width / 2f) return false
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
+            background = roundedBg(Color.WHITE, 210f)
+            outlineProvider = roundedOutline(210f)
+            clipToOutline = true
+            contentDescription = "Muse と話す"
+        }
+        portrait.place(standbyPrimaryCard, 14, 14, 420, 420)
+        standbyAvatarImage = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        standbyPrimaryCard.place(standbyAvatarImage, 19, 38, 382, 382)
+        standbyAvatarVideo = avatarVideo()
+        standbyPrimaryCard.place(standbyAvatarVideo, 19, 38, 382, 382)
+        standbyPrimaryTitle = label("", 23, true).apply {
+            setTextColor(ink)
+            setPadding(44, 0, 44, 0)
+        }
+        standbyPrimaryCard.addView(standbyPrimaryTitle, MATCH_PARENT, MATCH_PARENT)
+        talk = label("", 25, true).apply {
+            setTextColor(ink)
+            setOnClickListener { standbyPrimaryCard.performClick() }
+        }
+        panel.place(talk, 40, 372, 438, 74)
+        walk = StandbyMotion(panel, lake, shade, portrait, clock, talk, listOf(gear, standbyNightBtn, brand))
+    }
+
+    private fun buildCallLayout() = FrameLayout(this).apply {
+        visibility = View.GONE
+        setBackgroundColor(0xFF11172E.toInt())
+        callName = label("", 24, true).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            icon(R.drawable.ic_wave, 34, mint)
+        }
+        place(callName, 484, 28, 276, 54)
+        callMode = label("", 18).apply { setTextColor(0xFFB4C1DF.toInt()); gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        place(callMode, 768, 28, 152, 54)
+        val orb = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 396f
+            setGradientCenter(.65f, .28f)
+            colors = intArrayOf(0xFFD3FFF7.toInt(), 0xFF47C9D6.toInt(), 0xFF6158C7.toInt(), 0xFFFFABAF.toInt())
+        }
+        val callBodyFrame = FrameLayout(context).apply {
+            outlineProvider = roundedOutline(210f)
+            clipToOutline = true
+        }
+        place(callBodyFrame, 30, 30, 420, 420)
+        callLiveVideoView = TextureView(context).apply {
             visibility = View.GONE
-
-            // Left stage (~76%): state header + full-height visualizer / 24sp live captions
-            val stage = FrameLayout(context).apply {
-                layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 0.76f).apply {
-                    marginEnd = dp(12)
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    callLiveSurface?.release()
+                    val surf = Surface(st)
+                    callLiveSurface = surf
+                    EchoMuseRuntime.attachVideoSurface(surf)
+                    if (lastLiveVideoW > 0 && lastLiveVideoH > 0) {
+                        applyAspectFitMatrix(callLiveVideoView, lastLiveVideoW, lastLiveVideoH)
+                    }
                 }
 
-                val stageCol = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
-
-                    callHeaderText = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFF38BDF8.toInt())
-                        setPadding(dp(4), 0, dp(4), dp(6))
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                    if (lastLiveVideoW > 0 && lastLiveVideoH > 0) {
+                        applyAspectFitMatrix(callLiveVideoView, lastLiveVideoW, lastLiveVideoH)
                     }
-                    addView(callHeaderText, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-
-                    callBodyFrame = FrameLayout(context).apply {
-                        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-                        background = roundedBg(0xFF000000.toInt(), dp(16).toFloat(), 0xFF1E293B.toInt(), dp(1))
-                        clipToOutline = true
-                        outlineProvider = roundedOutline(dp(16).toFloat())
-
-                        callLiveVideoView = TextureView(context).apply {
-                            visibility = View.GONE
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                    callLiveSurface?.release()
-                                    val surf = Surface(st)
-                                    callLiveSurface = surf
-                                    EchoMuseRuntime.attachVideoSurface(surf)
-                                    if (lastLiveVideoW > 0 && lastLiveVideoH > 0) {
-                                        applyAspectFitMatrix(callLiveVideoView, lastLiveVideoW, lastLiveVideoH)
-                                    }
-                                }
-
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                    if (lastLiveVideoW > 0 && lastLiveVideoH > 0) {
-                                        applyAspectFitMatrix(callLiveVideoView, lastLiveVideoW, lastLiveVideoH)
-                                    }
-                                }
-
-                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    EchoMuseRuntime.attachVideoSurface(null)
-                                    callLiveSurface?.release()
-                                    callLiveSurface = null
-                                    return true
-                                }
-
-                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                            }
-                        }
-                        addView(callLiveVideoView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                        callAvatarImage = ImageView(context).apply {
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            setBackgroundColor(Color.BLACK)
-                            visibility = View.GONE
-                        }
-                        addView(callAvatarImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                        stageVisualizer = StageVisualizerView(context)
-                        addView(stageVisualizer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                        captionScrollView = ScrollView(context).apply {
-                            setPadding(dp(16), dp(12), dp(16), dp(12))
-                            isVerticalScrollBarEnabled = true
-                            setOnTouchListener { _, ev ->
-                                if (ev.action == MotionEvent.ACTION_MOVE || ev.action == MotionEvent.ACTION_DOWN) {
-                                    userScrolledUp = true
-                                    jumpLatestBtn.visibility = View.VISIBLE
-                                    scheduleAutoScrollResume()
-                                }
-                                false
-                            }
-                            captionTextView = TextView(context).apply {
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-                                setLineSpacing(dp(6).toFloat(), 1.15f)
-                                setTextColor(0xFFFFFFFF.toInt())
-                            }
-                            addView(captionTextView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                        }
-                        addView(captionScrollView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-
-                        jumpLatestBtn = TextView(context).apply {
-                            text = "↓ 最新へ"
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextColor(0xFF0B0E14.toInt())
-                            gravity = Gravity.CENTER
-                            setPadding(dp(14), dp(8), dp(14), dp(8))
-                            background = roundedBg(0xFF38BDF8.toInt(), dp(20).toFloat())
-                            visibility = View.GONE
-                            setOnClickListener {
-                                userScrolledUp = false
-                                visibility = View.GONE
-                                captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
-                            }
-                        }
-                        addView(
-                            jumpLatestBtn,
-                            FrameLayout.LayoutParams(WRAP_CONTENT, dp(44), Gravity.BOTTOM or Gravity.END).apply {
-                                bottomMargin = dp(10)
-                                marginEnd = dp(12)
-                            },
-                        )
-                    }
-                    addView(callBodyFrame)
                 }
-                addView(stageCol)
+
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    EchoMuseRuntime.attachVideoSurface(null)
+                    callLiveSurface?.release()
+                    callLiveSurface = null
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
             }
-            addView(stage)
-
-            // Right Action Rail (~24% = ~132dp): Top = Barge-in (only active while speaking), Bottom = Fixed Hang-up
-            val rail = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 0.24f)
-
-                bargeInBtn = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(dp(8), dp(8), dp(8), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1.1f).apply {
-                        bottomMargin = dp(10)
-                    }
-
-                    bargeInTitle = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        gravity = Gravity.CENTER
-                    }
-                    addView(bargeInTitle)
-
-                    bargeInSub = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                        gravity = Gravity.CENTER
-                        setPadding(0, dp(4), 0, 0)
-                    }
-                    addView(bargeInSub)
-
-                    setOnClickListener {
-                        if (EchoMuseRuntime.state.value.callPhase == CallPhase.SPEAKING) {
-                            EchoMuseRuntime.bargeInCall()
-                        }
-                    }
-                }
-                addView(bargeInBtn)
-
-                hangupBtn = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = roundedBg(0xFF3A1219.toInt(), dp(18).toFloat(), 0xFFF87171.toInt(), dp(2))
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 0.95f)
-
-                    val title = TextView(context).apply {
-                        text = "✕  終了"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFFCA5A5.toInt())
-                        gravity = Gravity.CENTER
-                    }
-                    addView(title)
-
-                    setOnClickListener {
-                        EchoMuseRuntime.hangupCall()
-                    }
-                }
-                addView(hangupBtn)
-            }
-            addView(rail)
         }
-    }
-
-    private fun buildSetupLayout(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(14))
+        val videoBackdrop = View(context).apply { setBackgroundColor(Color.WHITE) }
+        callBodyFrame.addView(videoBackdrop, MATCH_PARENT, MATCH_PARENT)
+        callBodyFrame.place(callLiveVideoView, 35, 35, 350, 350)
+        callAvatarImage = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.WHITE)
+        }
+        callBodyFrame.place(callAvatarImage, 19, 38, 382, 382)
+        callAvatarVideo = avatarVideo()
+        callBodyFrame.place(callAvatarVideo, 19, 38, 382, 382)
+        stageVisualizer = StageVisualizerView(context).apply { background = orb }
+        callBodyFrame.addView(stageVisualizer, MATCH_PARENT, MATCH_PARENT)
+        callHeaderText = label("", 23, true).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTextColor(mint)
+        }
+        place(callHeaderText, 484, 88, 436, 58)
+        captionScrollView = ScrollView(context).apply {
+            setPadding(0, 6, 0, 6)
+            isVerticalScrollBarEnabled = true
+            setOnTouchListener { _, ev ->
+                if (ev.action == MotionEvent.ACTION_MOVE || ev.action == MotionEvent.ACTION_DOWN) {
+                    userScrolledUp = true
+                    jumpLatestBtn.visibility = View.VISIBLE
+                    scheduleAutoScrollResume()
+                }
+                false
+            }
+            captionTextView = TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setLineSpacing(dp(6).toFloat(), 1.15f)
+                setTextColor(0xFFFFFFFF.toInt())
+            }
+            addView(captionTextView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        place(captionScrollView, 484, 146, 436, 220)
+        jumpLatestBtn = TextView(context).apply {
+            text = "↓ 最新へ"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF0B0E14.toInt())
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = roundedBg(0xFF38BDF8.toInt(), dp(20).toFloat())
             visibility = View.GONE
-
-            // Top progress header (38dp)
-            val headerRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(42)).apply {
-                    bottomMargin = dp(8)
-                }
-
-                setupStepHeader = TextView(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF38BDF8.toInt())
-                    layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-                }
-                addView(setupStepHeader)
-
-                setupCloseBtn = TextView(context).apply {
-                    text = "✕ 待機へ戻る"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFFE2E8F0.toInt())
-                    gravity = Gravity.CENTER
-                    setPadding(dp(14), dp(6), dp(14), dp(6))
-                    background = roundedBg(0xFF1E293B.toInt(), dp(12).toFloat(), 0xFF475569.toInt(), dp(1))
-                    setOnClickListener { EchoMuseRuntime.openSetupStep(null) }
-                }
-                addView(setupCloseBtn, LinearLayout.LayoutParams(WRAP_CONTENT, dp(42)))
+            setOnClickListener {
+                userScrolledUp = false
+                visibility = View.GONE
+                captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
             }
-            addView(headerRow)
-
-            // 2-column body (no scroll)
-            val cols = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-
-                setupLeftCard = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(16), dp(14), dp(16), dp(14))
-                    background = roundedBg(0xFF131B28.toInt(), dp(16).toFloat(), 0xFF283548.toInt(), dp(1))
-                    layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply {
-                        marginEnd = dp(10)
-                    }
-
-                    setupLeftTitle = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFF8FAFC.toInt())
-                    }
-                    addView(setupLeftTitle)
-
-                    setupLeftBody = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        setTextColor(0xFFCBD5E1.toInt())
-                        setPadding(0, dp(6), 0, dp(8))
-                        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-                    }
-                    addView(setupLeftBody)
-
-                    val btnRow = LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL
-
-                        setupPrimaryBtn = TextView(context).apply {
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextColor(0xFF0B0E14.toInt())
-                            gravity = Gravity.CENTER
-                            background = roundedBg(0xFF00D4FF.toInt(), dp(14).toFloat())
-                            layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
-                        }
-                        addView(setupPrimaryBtn)
-
-                        setupSecondaryBtn = TextView(context).apply {
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                            typeface = Typeface.DEFAULT_BOLD
-                            setTextColor(0xFFE2E8F0.toInt())
-                            gravity = Gravity.CENTER
-                            background = roundedBg(0xFF1E293B.toInt(), dp(14).toFloat(), 0xFF475569.toInt(), dp(1))
-                            visibility = View.GONE
-                            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, dp(54)).apply {
-                                marginStart = dp(8)
-                            }
-                            setPadding(dp(14), 0, dp(14), 0)
-                        }
-                        addView(setupSecondaryBtn)
-                    }
-                    addView(btnRow)
-                }
-                addView(setupLeftCard)
-
-                setupRightCard = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(16), dp(14), dp(16), dp(14))
-                    background = roundedBg(0xFF131B28.toInt(), dp(16).toFloat(), 0xFF283548.toInt(), dp(1))
-                    layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-
-                    setupRightTitle = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFF7DD3FC.toInt())
-                    }
-                    addView(setupRightTitle)
-
-                    setupRightBody = TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                        setLineSpacing(dp(3).toFloat(), 1.12f)
-                        setTextColor(0xFFCBD5E1.toInt())
-                        setPadding(0, dp(8), 0, 0)
-                    }
-                    addView(setupRightBody)
-                }
-                addView(setupRightCard)
-            }
-            addView(cols)
         }
+        place(jumpLatestBtn, 755, 308, 160, 54)
+        bargeInBtn = label("割り込む", 22, true).apply {
+            setTextColor(ink)
+            background = roundedBg(mint, 32f)
+            setOnClickListener {
+                if (EchoMuseRuntime.state.value.callPhase == CallPhase.SPEAKING) EchoMuseRuntime.bargeInCall()
+            }
+        }
+        place(bargeInBtn, 484, 382, 190, 64)
+        val hangup = label("終了", 23, true).apply {
+            background = roundedBg(0xFFFA686D.toInt(), 32f)
+            setTextColor(0xFF240D14.toInt())
+            icon(R.drawable.ic_phone, 26, 0xFF240D14.toInt())
+            setPadding(33, 0, 33, 0)
+            setOnClickListener { EchoMuseRuntime.hangupCall() }
+        }
+        place(hangup, 766, 382, 154, 64)
     }
 
-    private fun buildSettingsOverlay(): FrameLayout {
-        val overlay = FrameLayout(this)
-        return overlay.apply {
-            setBackgroundColor(0xF20B0E14.toInt())
-            visibility = View.GONE
-            isClickable = true
-
-            val root = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(12), dp(16), dp(14))
-                layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
-
-                val topRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(48)).apply {
-                        bottomMargin = dp(8)
-                    }
-
-                    val title = TextView(context).apply {
-                        text = "Echo Muse 設定・診断"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFF8FAFC.toInt())
-                        layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-                    }
-                    addView(title)
-
-                    val closeBtn = TextView(context).apply {
-                        text = "✕ 閉じる"
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFF8FAFC.toInt())
-                        gravity = Gravity.CENTER
-                        background = roundedBg(0xFF1E293B.toInt(), dp(12).toFloat(), 0xFF475569.toInt(), dp(1))
-                        setOnClickListener { overlay.visibility = View.GONE }
-                    }
-                    addView(closeBtn, LinearLayout.LayoutParams(dp(112), dp(48)))
-                }
-                addView(topRow)
-
-                // 2x2 Grid without scrolling
-                val row1 = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply {
-                        bottomMargin = dp(10)
-                    }
-
-                    val (card1, body1) = createSettingsCard(
-                        title = "① SDKトークン (gadgets.muse.ai)",
-                        actionLabel = "変更・確認",
-                        onClick = {
-                            overlay.visibility = View.GONE
-                            showTokenInputDialog()
-                        },
-                    )
-                    setCardTokenBody = body1
-                    card1.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(10) }
-                    addView(card1)
-
-                    val (card2, body2) = createSettingsCard(
-                        title = "② BLEペアリング管理",
-                        actionLabel = "ペアリング画面へ",
-                        onClick = {
-                            overlay.visibility = View.GONE
-                            EchoMuseRuntime.openSetupStep(2)
-                        },
-                    )
-                    setCardPairBody = body2
-                    card2.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-                    addView(card2)
-                }
-                addView(row1)
-
-                val row2 = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-
-                    val (card3, body3) = createSettingsCard(
-                        title = "③ Hey Muse 感度・マイク状態",
-                        actionLabel = "感度を切替",
-                        onClick = { EchoMuseRuntime.cycleWakeSensitivity() },
-                    )
-                    setCardWakeBody = body3
-                    card3.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(10) }
-                    addView(card3)
-
-                    val (card4, body4) = createSettingsCard(
-                        title = "④ 通話モード（動画 / 字幕）",
-                        actionLabel = "動画 ⇄ 音声字幕 切替",
-                        onClick = {
-                            EchoMuseRuntime.toggleVideoCallMode()
-                        },
-                    )
-                    setCardDisplayBody = body4
-                    card4.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-                    addView(card4)
-                }
-                addView(row2)
-            }
-            addView(root)
+    private fun buildSetupLayout() = FrameLayout(this).apply {
+        visibility = View.GONE
+        setupStepHeader = label("", 30, true).apply { gravity = Gravity.CENTER_VERTICAL }
+        place(setupStepHeader, 40, 28, 750, 54)
+        setupCloseBtn = roundButton(R.drawable.ic_close, "待機へ戻る") { EchoMuseRuntime.openSetupStep(null) }
+        place(setupCloseBtn, 866, 28, 54, 54)
+        setupTitle = label("", 26, true)
+        place(setupTitle, 40, 94, 880, 44)
+        setupStatus = label("", 20).apply { setTextColor(mint) }
+        place(setupStatus, 40, 140, 880, 74)
+        setupHelpTitle = label("", 20, true)
+        place(setupHelpTitle, 40, 218, 880, 36)
+        setupHelp = label("", 19).apply {
+            setTextColor(0xFFD4DAEF.toInt())
+            setLineSpacing(6f, 1f)
         }
+        place(setupHelp, 40, 256, 880, 108)
+        val actions = LinearLayout(context).apply { gravity = Gravity.CENTER }
+        setupSecondaryBtn = label("", 20, true).apply {
+            background = roundedBg(0x12FFFFFF, 30f, 0x2BFFFFFF, 1)
+            setPadding(26, 0, 26, 0)
+        }
+        actions.addView(setupSecondaryBtn, LinearLayout.LayoutParams(WRAP_CONTENT, 60).apply { marginEnd = 16 })
+        setupPrimaryBtn = label("", 20, true).apply {
+            setTextColor(ink)
+            setPadding(30, 0, 30, 0)
+        }
+        actions.addView(setupPrimaryBtn, WRAP_CONTENT, 60)
+        place(actions, 40, 380, 880, 60)
     }
 
-    private fun createSettingsCard(
-        title: String,
-        actionLabel: String,
-        onClick: () -> Unit,
-    ): Pair<LinearLayout, TextView> {
-        var bodyRef: TextView? = null
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = roundedBg(0xFF131B28.toInt(), dp(14).toFloat(), 0xFF283548.toInt(), dp(1))
-
-            addView(TextView(context).apply {
-                text = title
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF7DD3FC.toInt())
-            })
-
-            val body = TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setTextColor(0xFFCBD5E1.toInt())
-                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            bodyRef = body
-            addView(body)
-
-            addView(TextView(context).apply {
-                text = actionLabel
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFFF8FAFC.toInt())
-                gravity = Gravity.CENTER
-                background = roundedBg(0xFF1E3A5F.toInt(), dp(10).toFloat(), 0xFF38BDF8.toInt(), dp(1))
-                setOnClickListener { onClick() }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(42)))
+    private fun buildSettingsOverlay() = FrameLayout(this).apply {
+        val overlay = this
+        setBackgroundColor(0xFF11172E.toInt())
+        visibility = View.GONE
+        isClickable = true
+        place(label("設定", 30, true), 40, 28, 62, 54)
+        place(roundButton(R.drawable.ic_close, "閉じる") { overlay.visibility = View.GONE }, 866, 28, 54, 54)
+        fun row(title: String, y: Int): LinearLayout {
+            val line = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            line.addView(label(title, 22).apply { gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0, 70, 1f))
+            place(line, 40, y, 880, 74)
+            if (y > 82) place(View(context).apply { setBackgroundColor(0x21FFFFFF) }, 40, y, 880, 1)
+            return line
         }
-        return card to bodyRef!!
+        fun LinearLayout.option(name: String, action: () -> Unit): TextView {
+            val button = label(name, 19, true).apply {
+                setPadding(24, 0, 24, 0)
+                background = roundedBg(0x12FFFFFF, 24f, 0x2BFFFFFF, 1)
+                setOnClickListener { action() }
+            }
+            addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, 48).apply { marginStart = 14 })
+            return button
+        }
+        val modes = row("通話モード", 82)
+        modeButtons = listOf("音声", "映像").mapIndexed { index, name ->
+            modes.option(name) {
+                if (EchoMuseRuntime.state.value.videoCallEnabled != (index == 1)) EchoMuseRuntime.toggleVideoCallMode()
+            }
+        }
+        wakeSwitch = android.widget.Switch(context).apply {
+            contentDescription = "Hey Muse の音声待受"
+            thumbTintList = android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(mint, Color.LTGRAY))
+            switchMinWidth = 70
+            setOnClickListener { EchoMuseRuntime.setWakeWordEnabled(isChecked) }
+        }
+        row("「Hey Muse」で呼び出す", 156).addView(wakeSwitch, 80, 60)
+        val sensitivity = row("Hey Muse の感度", 230)
+        sensitivityButtons = mapOf(WakeSensitivity.LOW to "低", WakeSensitivity.DEFAULT to "標準",
+            WakeSensitivity.HIGH to "高").mapValues { (level, name) ->
+            sensitivity.option(name) { EchoMuseRuntime.setWakeSensitivity(level) }
+        }
+        val pairing = row("Bluetooth ペアリング", 304)
+        pairStatus = label("", 17).apply { setTextColor(0xFFB4C1DF.toInt()) }
+        pairing.addView(pairStatus)
+        pairing.option("再ペアリング") {
+            overlay.visibility = View.GONE
+            EchoMuseRuntime.openSetupStep(2)
+        }
+        val token = row("SDKトークン", 378)
+        tokenStatus = label("", 17).apply { setTextColor(0xFFB4C1DF.toInt()) }
+        token.addView(tokenStatus)
+        token.option("変更") {
+            overlay.visibility = View.GONE
+            showTokenInputDialog()
+        }
     }
 
     private fun showTokenInputDialog() {
@@ -1182,6 +892,8 @@ class MainActivity : Activity() {
             if (stage == ScreenStage.CALL) {
                 // Always dismiss settings overlay when a call starts so the Hang-up button is never covered.
                 settingsOverlay.visibility = View.GONE
+                userScrolledUp = false
+                jumpLatestBtn.visibility = View.GONE
                 lastLiveVideoW = 0
                 lastLiveVideoH = 0
             }
@@ -1207,15 +919,15 @@ class MainActivity : Activity() {
             else -> PerimeterFrameView.SignalMode.OFF
         }
         perimeterView.setSignal(sig, applyLowBrightness)
+        perimeterView.setCountdown(if (sig == PerimeterFrameView.SignalMode.LISTENING) st.hangupSeconds else 0)
 
         standbyContainer.visibility = if (stage == ScreenStage.STANDBY) View.VISIBLE else View.GONE
         callContainer.visibility = if (stage == ScreenStage.CALL) View.VISIBLE else View.GONE
         setupContainer.visibility = if (stage == ScreenStage.SETUP) View.VISIBLE else View.GONE
 
-        // Release MT8163 hardware decoder from standby idle loop BEFORE live VideoCall MediaCodec runs!
-        if (stage != ScreenStage.STANDBY) {
-            releaseStandbyPlayer()
-        }
+        if (stage != ScreenStage.STANDBY) walk.stop()
+        // The live H.264 decoder and local avatar clips share the hardware decoder.
+        if (stage == ScreenStage.SETUP || (stage == ScreenStage.CALL && st.videoCallEnabled)) releaseClip()
         ensureStillBitmapLoaded(st.avatarAssets)
 
         when (stage) {
@@ -1223,225 +935,143 @@ class MainActivity : Activity() {
             ScreenStage.CALL -> renderCall(st)
             ScreenStage.SETUP -> renderSetup(st)
         }
-        renderSettingsCards(st)
+        if (settingsOverlay.visibility == View.VISIBLE) renderSettings(st)
     }
 
     private fun renderStandby(st: EchoMuseUiState) {
-        standbyNightBtn.text = if (st.nightDimEnabled) "☀  通常輝度" else "🌙  減光"
-        standbyNightBtn.setTextColor(if (st.nightDimEnabled) 0xFFFDE68A.toInt() else 0xFFCBD5E1.toInt())
-        val dot = if (st.linkConnected) "🟢" else "🟡"
-        statusPillView.text = "$dot  ${st.linkStatusText}"
-
-        if (st.pinnedNotice.isNotEmpty()) {
-            pinnedNoticeView.visibility = View.VISIBLE
-            pinnedNoticeView.text = "📌 ${st.pinnedNotice}"
-        } else {
-            pinnedNoticeView.visibility = View.GONE
+        val muted = st.hardwareMicMuted
+        val blocked = muted && st.errorSeverity == ErrorSeverity.NONE
+        standbyPrimaryCard.isEnabled = !blocked
+        talk.isEnabled = !blocked
+        val action = when (st.errorSeverity) {
+            ErrorSeverity.AUTH_REQUIRED -> "再ペアリングを開始"
+            ErrorSeverity.NETWORK_WARNING -> "再接続"
+            else -> if (blocked) "本体上部のボタンでマイクをON" else "タップして話す"
         }
-
+        if (talk.text != action) {
+            talk.text = action
+            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 109
+            talk.setPadding(inset, 0, inset, 0)
+            talk.background = roundedBg(if (blocked) 0x20FFFFFF else mint, 37f)
+            talk.setTextColor(if (blocked) Color.WHITE else ink)
+            if (blocked || st.errorSeverity != ErrorSeverity.NONE) talk.setCompoundDrawables(null, null, null, null)
+            else talk.icon(R.drawable.ic_mic, 30, ink)
+        }
+        if (micState.tag != muted) {
+            micState.tag = muted
+            micState.text = if (muted) "マイクOFF" else ""
+            micState.contentDescription = if (muted) "マイクOFF" else "マイクON"
+            micState.setTextColor(0xFFFF949A.toInt())
+            micState.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 25,
+                if (muted) 0xFFFF949A.toInt() else mint)
+        }
+        if (standbyNightBtn.tag != st.nightDimEnabled) {
+            standbyNightBtn.tag = st.nightDimEnabled
+            standbyNightBtn.icon(if (st.nightDimEnabled) R.drawable.ic_sun else R.drawable.ic_moon, 26)
+            standbyNightBtn.contentDescription = if (st.nightDimEnabled) "通常の明るさ" else "夜間モード"
+        }
+        pinnedNoticeView.text = st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" }
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
+        standbyPrimaryTitle.visibility = if (hasAvatar) View.GONE else View.VISIBLE
         if (hasAvatar) {
-            standbyPrimaryCard.background = roundedBg(Color.BLACK, dp(18).toFloat(), 0xFF00D4FF.toInt(), dp(2))
-            standbyCenterPrompt.visibility = View.GONE
-            standbyHeroPill.visibility = View.VISIBLE
-            standbyHeroPill.text = if (st.videoCallEnabled) {
-                "🎬 タップして ${st.museName} と話す"
-            } else {
-                "🎤 タップして話す"
-            }
             if (loadedStillBitmap != null) {
                 standbyAvatarImage.setImageBitmap(loadedStillBitmap)
                 standbyAvatarImage.visibility = View.VISIBLE
             } else {
                 standbyAvatarImage.visibility = View.GONE
             }
-            val idleClip = st.avatarAssets.idleClip
-            val idleKey = idleCacheKey(st.avatarAssets)
-            if (idleClip != null && idleKey != null) {
-                standbyAvatarVideo.visibility = View.VISIBLE
-                if (standbySurface != null) {
-                    startStandbyClip(idleClip, idleKey)
-                }
-            } else {
-                standbyAvatarVideo.visibility = View.GONE
-                releaseStandbyPlayer()
-            }
+            showClip(standbyAvatarVideo, st.avatarAssets.idleClip, st.avatarAssets)
             standbyPrimaryCard.setOnClickListener {
-                EchoMuseRuntime.startVoiceCall(fromWakeWord = false)
+                EchoMuseRuntime.startVoiceCall()
             }
             standbyPrimaryCard.setOnLongClickListener(null)
         } else {
-            releaseStandbyPlayer()
+            releaseClip()
             standbyAvatarVideo.visibility = View.GONE
             standbyAvatarImage.visibility = View.GONE
-            standbyHeroPill.visibility = View.GONE
-            standbyCenterPrompt.visibility = View.VISIBLE
-            when (st.errorSeverity) {
-                ErrorSeverity.AUTH_REQUIRED -> {
-                    standbyPrimaryCard.background = roundedBg(0xFF3A1219.toInt(), dp(18).toFloat(), 0xFFEF4444.toInt(), dp(2))
-                    standbyPrimaryTitle.text = "再ペアリングを開始"
-                    standbyPrimarySub.text = st.errorMessage
-                    standbyPrimaryCard.setOnClickListener { EchoMuseRuntime.openSetupStep(2) }
-                    standbyPrimaryCard.setOnLongClickListener(null)
-                }
-                ErrorSeverity.NETWORK_WARNING -> {
-                    standbyPrimaryCard.background = roundedBg(0xFF2D1F0B.toInt(), dp(18).toFloat(), 0xFFF59E0B.toInt(), dp(2))
-                    standbyPrimaryTitle.text = "今すぐ再接続"
-                    standbyPrimarySub.text = "${st.errorMessage}（長押しでWi-Fi設定）"
-                    standbyPrimaryCard.setOnClickListener { EchoMuseRuntime.reconnectNow() }
-                    standbyPrimaryCard.setOnLongClickListener {
-                        startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-                        true
-                    }
-                }
-                ErrorSeverity.NONE -> {
-                    standbyPrimaryCard.background = roundedBg(0xFF10263B.toInt(), dp(18).toFloat(), 0xFF00D4FF.toInt(), dp(2))
-                    standbyPrimaryTitle.text = "🎤  タップして話す"
-                    standbyPrimarySub.text = if (st.wakeWordEnabled && !st.hardwareMicMuted) {
-                        "\"Hey Muse\" でもハンズフリー開始"
-                    } else {
-                        "タップで ${st.museName} と通話を開始"
-                    }
-                    standbyPrimaryCard.setOnClickListener {
-                        EchoMuseRuntime.startVoiceCall(fromWakeWord = false)
-                    }
-                    standbyPrimaryCard.setOnLongClickListener(null)
+            standbyPrimaryTitle.text = st.errorMessage.ifEmpty { st.museName } +
+                if (st.errorSeverity == ErrorSeverity.NETWORK_WARNING) "\n長押しでWi-Fi設定" else ""
+            standbyPrimaryCard.setOnClickListener {
+                when (st.errorSeverity) {
+                    ErrorSeverity.AUTH_REQUIRED -> EchoMuseRuntime.openSetupStep(2)
+                    ErrorSeverity.NETWORK_WARNING -> EchoMuseRuntime.reconnectNow()
+                    else -> EchoMuseRuntime.startVoiceCall()
                 }
             }
-        }
-
-        when {
-            st.hardwareMicMuted -> {
-                standbyWakeToggleBtn.text = "🔇 本体マイクOFF（上部ボタンで解除）"
-                standbyWakeToggleBtn.setTextColor(0xFFFCA5A5.toInt())
-                standbyWakeToggleBtn.background = roundedBg(0xFF3A1219.toInt(), dp(16).toFloat(), 0xFFEF4444.toInt(), dp(2))
-            }
-            st.wakeWordEnabled -> {
-                standbyWakeToggleBtn.text = "● \"Hey Muse\" 待受 ON"
-                standbyWakeToggleBtn.setTextColor(0xFF6EE7B7.toInt())
-                standbyWakeToggleBtn.background = roundedBg(0xFF0F2922.toInt(), dp(16).toFloat(), 0xFF10B981.toInt(), dp(1))
-            }
-            else -> {
-                standbyWakeToggleBtn.text = "⏸ 待受 OFF（一時停止中）"
-                standbyWakeToggleBtn.setTextColor(0xFFFCD34D.toInt())
-                standbyWakeToggleBtn.background = roundedBg(0xFF2D1F0B.toInt(), dp(16).toFloat(), 0xFFF59E0B.toInt(), dp(2))
+            standbyPrimaryCard.setOnLongClickListener(null)
+            if (st.errorSeverity == ErrorSeverity.NETWORK_WARNING) {
+                standbyPrimaryCard.setOnLongClickListener {
+                    startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    true
+                }
             }
         }
     }
 
     private fun renderCall(st: EchoMuseUiState) {
-        when (st.callPhase) {
-            CallPhase.CONNECTING -> {
-                callHeaderText.text = "◌  ${st.museName} に接続しています..."
-                callHeaderText.setTextColor(0xFF38BDF8.toInt())
-            }
-            CallPhase.WAKING_VM -> {
-                callHeaderText.text = "◌  ${st.museName} をスリープから起動中（通常5〜15秒）..."
-                callHeaderText.setTextColor(0xFF38BDF8.toInt())
-            }
-            CallPhase.LISTENING -> {
-                val badge = if (st.videoCallEnabled && st.videoTransport.isNotEmpty()) "  [LIVE]" else ""
-                callHeaderText.text = "●  聞いています... お話しください$badge"
-                callHeaderText.setTextColor(0xFF00D4FF.toInt())
-            }
-            CallPhase.THINKING -> {
-                callHeaderText.text = "✦  ${st.museName} が考えています..."
-                callHeaderText.setTextColor(0xFFC4B5FD.toInt())
-            }
-            CallPhase.SPEAKING -> {
-                callHeaderText.text = "♪  ${st.museName}"
-                callHeaderText.setTextColor(0xFF34D399.toInt())
-            }
-            CallPhase.IDLE -> Unit
+        callName.text = st.museName
+        callMode.text = when {
+            !st.videoCallEnabled -> "音声通話"
+            st.liveVideoActive -> "映像通話  •  LIVE"
+            else -> "映像通話"
         }
-
-        if (st.videoCallEnabled) {
-            captionScrollView.visibility = View.GONE
-            jumpLatestBtn.visibility = View.GONE
-            // INVISIBLE keeps TextureView's Surface alive for MediaCodec attach while hiding stale frames from an earlier call.
-            callLiveVideoView.visibility = if (st.liveVideoActive) View.VISIBLE else View.INVISIBLE
-            callBodyFrame.background = if (st.liveVideoActive) {
-                roundedBg(Color.WHITE, dp(16).toFloat(), 0xFF334155.toInt(), dp(1))
-            } else {
-                roundedBg(Color.BLACK, dp(16).toFloat(), 0xFF1E293B.toInt(), dp(1))
-            }
-            if (st.liveVideoWidth > 0 && st.liveVideoHeight > 0 &&
-                (st.liveVideoWidth != lastLiveVideoW || st.liveVideoHeight != lastLiveVideoH)
-            ) {
-                lastLiveVideoW = st.liveVideoWidth
-                lastLiveVideoH = st.liveVideoHeight
-                applyAspectFitMatrix(callLiveVideoView, st.liveVideoWidth, st.liveVideoHeight)
-            }
-            if (st.liveVideoActive) {
-                callAvatarImage.visibility = View.GONE
-                stageVisualizer.visibility = View.GONE
-            } else if (loadedStillBitmap != null) {
-                callAvatarImage.setImageBitmap(loadedStillBitmap)
-                callAvatarImage.visibility = View.VISIBLE
-                stageVisualizer.visibility = View.GONE
-            } else {
-                callAvatarImage.visibility = View.GONE
-                stageVisualizer.visibility = View.VISIBLE
-                stageVisualizer.updateState(st.callPhase, st.micRms)
-            }
-        } else {
-            callBodyFrame.background = roundedBg(0xFF111722.toInt(), dp(16).toFloat(), 0xFF1E293B.toInt(), dp(1))
-            callLiveVideoView.visibility = View.GONE
-            callAvatarImage.visibility = View.GONE
-            val showCaptions = st.transcriptText.isNotBlank() &&
-                (st.callPhase == CallPhase.SPEAKING || st.callPhase == CallPhase.LISTENING || st.callPhase == CallPhase.THINKING)
-            if (showCaptions) {
-                stageVisualizer.visibility = View.GONE
-                captionScrollView.visibility = View.VISIBLE
-                if (st.transcriptText != lastRenderedTranscript) {
-                    lastRenderedTranscript = st.transcriptText
-                    captionTextView.text = st.transcriptText
-                    if (!userScrolledUp) {
-                        captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
-                    }
-                }
-            } else {
-                lastRenderedTranscript = ""
-                userScrolledUp = false
-                jumpLatestBtn.visibility = View.GONE
-                captionScrollView.visibility = View.GONE
-                stageVisualizer.visibility = View.VISIBLE
-                stageVisualizer.updateState(st.callPhase, st.micRms)
-            }
+        val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0
+        callHeaderText.setTextColor(if (countdown) 0xFFFFD38A.toInt() else mint)
+        callHeaderText.text = when (st.callPhase) {
+            CallPhase.CONNECTING -> "接続中"
+            CallPhase.WAKING_VM -> "起動しています（通常5〜15秒）"
+            CallPhase.LISTENING -> if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
+            CallPhase.THINKING -> "考えています"
+            CallPhase.SPEAKING -> "${st.museName} が話しています"
+            CallPhase.IDLE -> ""
         }
-
-        // Upper rail slot: Barge-in active while Muse is SPEAKING in both Video and Voice+Captions modes
-        if (st.callPhase == CallPhase.SPEAKING) {
-            bargeInBtn.isClickable = true
-            bargeInBtn.background = roundedBg(0xFF102A3F.toInt(), dp(18).toFloat(), 0xFF00D4FF.toInt(), dp(2))
-            bargeInTitle.text = "🎤 割り込む"
-            bargeInTitle.setTextColor(0xFFF8FAFC.toInt())
-            bargeInSub.text = "タップで即発言"
-            bargeInSub.setTextColor(0xFF7DD3FC.toInt())
-        } else {
-            bargeInBtn.isClickable = false
-            bargeInBtn.background = roundedBg(0xFF131A24.toInt(), dp(18).toFloat(), 0xFF1E293B.toInt(), dp(1))
-            bargeInTitle.text = when (st.callPhase) {
-                CallPhase.SPEAKING -> "♪ 応答中"
-                CallPhase.LISTENING -> "聞き取り中"
-                CallPhase.THINKING -> "応答準備中"
-                else -> "接続中"
-            }
-            bargeInTitle.setTextColor(if (st.callPhase == CallPhase.SPEAKING) 0xFF34D399.toInt() else 0xFF64748B.toInt())
-            bargeInSub.text = if (st.videoCallEnabled && st.liveVideoActive) "ライブ映像表示中" else "そのまま話せます"
-            bargeInSub.setTextColor(0xFF475569.toInt())
+        // Keep the surface attached while waiting for the first live frame.
+        val live = st.videoCallEnabled && st.liveVideoActive
+        callLiveVideoView.visibility = when {
+            live -> View.VISIBLE
+            st.videoCallEnabled -> View.INVISIBLE
+            else -> View.GONE
         }
+        if (live && st.liveVideoWidth > 0 && st.liveVideoHeight > 0 &&
+            (st.liveVideoWidth != lastLiveVideoW || st.liveVideoHeight != lastLiveVideoH)) {
+            lastLiveVideoW = st.liveVideoWidth
+            lastLiveVideoH = st.liveVideoHeight
+            applyAspectFitMatrix(callLiveVideoView, lastLiveVideoW, lastLiveVideoH)
+        }
+        val assets = st.avatarAssets
+        val clip = if (st.videoCallEnabled) null else when (st.callPhase) {
+            CallPhase.CONNECTING, CallPhase.WAKING_VM -> assets.wakingClip
+            CallPhase.THINKING -> assets.workingClip
+            else -> assets.idleClip
+        }
+        showClip(callAvatarVideo, clip, assets)
+        val still = !live && loadedStillBitmap != null
+        if (still) callAvatarImage.setImageBitmap(loadedStillBitmap)
+        callAvatarImage.visibility = if (still) View.VISIBLE else View.GONE
+        val visualize = !live && !still && clip == null
+        stageVisualizer.visibility = if (visualize) View.VISIBLE else View.GONE
+        if (visualize) stageVisualizer.updateState(st.callPhase, st.micRms)
+        val transcript = st.transcriptText.ifBlank {
+            if (st.callPhase == CallPhase.LISTENING) "どうぞ、お話しください。" else ""
+        }
+        if (transcript != lastRenderedTranscript) {
+            lastRenderedTranscript = transcript
+            captionTextView.text = transcript
+            if (!userScrolledUp) captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
+        }
+        bargeInBtn.visibility = if (st.callPhase == CallPhase.SPEAKING) View.VISIBLE else View.GONE
     }
 
     private fun renderSetup(st: EchoMuseUiState) {
         val step = st.effectiveSetupStep
         setupCloseBtn.visibility = if (st.hasSdkToken && st.isPaired) View.VISIBLE else View.GONE
 
+        setupPrimaryBtn.background = roundedBg(if (step == 2 && st.pairingWindowOpen) 0xFFF59E0B.toInt() else mint, 30f)
         when (step) {
             1 -> {
-                setupStepHeader.text = "セットアップ  [① SDKトークン] ── ② BLEペアリング ── ③ 完了"
-                setupLeftTitle.text = "① SDKトークンの登録"
-                setupLeftBody.text = if (st.hasSdkToken) {
+                setupStepHeader.text = "SDKトークン"
+                setupTitle.text = "トークンの登録"
+                setupStatus.text = if (st.hasSdkToken) {
                     "登録済み: ${st.sdkTokenMasked}\n(${st.sdkTokenFingerprint})"
                 } else {
                     "gadgets.muse.ai の Settings > SDK tokens で発行した 48文字のトークン（mgst_...）を登録してください。"
@@ -1458,24 +1088,22 @@ class MainActivity : Activity() {
                     setupSecondaryBtn.visibility = View.GONE
                 }
 
-                setupRightTitle.text = "PCから1コマンドで登録（推奨）"
-                setupRightBody.text = "● ADB受信待受中\n\nリポジトリー直下で以下を実行すると即座に反映されます:\n\npwsh scripts/set-sdk-token.ps1 mgst_..."
+                setupHelpTitle.text = "PCから登録する場合"
+                setupHelp.text = "USBで接続し、リポジトリ直下で次のコマンドを実行します。\npwsh scripts/set-sdk-token.ps1 mgst_..."
             }
             2 -> {
-                setupStepHeader.text = "セットアップ  ① SDKトークン ✓ ── [② BLEペアリング] ── ③ 完了"
-                setupLeftTitle.text = "② デバイス名: ${st.bleName}"
+                setupStepHeader.text = "Bluetooth ペアリング"
+                setupTitle.text = "${st.bleName}"
                 if (st.pairingWindowOpen) {
                     val mm = st.pairingRemainingSec / 60
                     val ss = st.pairingRemainingSec % 60
-                    setupLeftBody.text = "📡 受付中（残り %02d:%02d）\n%s".format(mm, ss, st.pairingStatusText)
+                    setupStatus.text = "📡 受付中（残り %02d:%02d）\n%s".format(mm, ss, st.pairingStatusText)
                     setupPrimaryBtn.text = "受付を停止"
-                    setupPrimaryBtn.background = roundedBg(0xFFF59E0B.toInt(), dp(14).toFloat())
+
                     setupPrimaryBtn.setOnClickListener { EchoMuseRuntime.stopBlePairing() }
                 } else {
-                    val sub = st.pairingStatusText.ifEmpty { "ボタンを押すと10分間Bluetoothペアリングを受け付けます。" }
-                    setupLeftBody.text = "$sub\n\nSDKトークン: ${st.sdkTokenFingerprint}"
-                    setupPrimaryBtn.text = "ペアリング受付を開始（10分）"
-                    setupPrimaryBtn.background = roundedBg(0xFF00D4FF.toInt(), dp(14).toFloat())
+                    setupStatus.text = st.pairingStatusText.ifEmpty { "受付を開始すると、10分間接続できます。" }
+                    setupPrimaryBtn.text = "受付を開始（10分間）"
                     setupPrimaryBtn.setOnClickListener { EchoMuseRuntime.startBlePairing() }
                 }
                 setupSecondaryBtn.visibility = View.VISIBLE
@@ -1485,63 +1113,44 @@ class MainActivity : Activity() {
                     EchoMuseRuntime.openSetupStep(1)
                 }
 
-                setupRightTitle.text = "スマホの Muse アプリ操作手順"
-                setupRightBody.text = "1. スマホで Muse アプリを開く\n" +
-                    "2. Settings > Devices > Developer mode で\n   「Allow community devices」をON\n" +
-                    "3. 右上の「＋ (Add Device)」をタップ\n" +
-                    "4. 「${st.bleName}」を選択し、表示される現在のWi-Fiを選ぶ"
+                setupHelpTitle.text = "スマホの Muse アプリで接続"
+                setupHelp.text = "Settings → Devices → Developer mode で「Allow community devices」を有効にします。\n" +
+                    "「Add Device」から上のデバイスを選び、表示されたWi-Fiに接続してください。"
             }
             else -> {
-                setupStepHeader.text = "セットアップ  ① SDKトークン ✓ ── ② BLEペアリング ✓ ── [③ 完了]"
-                setupLeftTitle.text = "✓ ${st.museName} とペアリング完了"
-                setupLeftBody.text = "ノードID: ${st.nodeId}\n状態: ${st.linkStatusText}"
+                setupStepHeader.text = "接続完了"
+                setupTitle.text = "✓ ${st.museName} とペアリング完了"
+                setupStatus.text = "ノードID: ${st.nodeId}\n状態: ${st.linkStatusText}"
                 setupPrimaryBtn.text = "スマートディスプレイを開始 ▶"
-                setupPrimaryBtn.background = roundedBg(0xFF34D399.toInt(), dp(14).toFloat())
+
                 setupPrimaryBtn.setOnClickListener { EchoMuseRuntime.openSetupStep(null) }
                 setupSecondaryBtn.visibility = View.GONE
 
-                setupRightTitle.text = "使い方"
-                setupRightBody.text = "・「Hey Muse」と話しかけるか、待機画面の「タップして話す」を押すとリアルタイム音声対話が始まります。\n" +
+                setupHelpTitle.text = "使い方"
+                setupHelp.text = "・「Hey Muse」と話しかけるか、待機画面の「タップして話す」を押すとリアルタイム音声対話が始まります。\n" +
                     "・「さようなら」と言うか右下の「終了」を押すと待機時計に戻ります。"
             }
         }
     }
 
-    private fun renderSettingsCards(st: EchoMuseUiState) {
-        setCardTokenBody.text = if (st.hasSdkToken) {
-            "状態: 登録済み ${st.sdkTokenMasked}\n${st.sdkTokenFingerprint}"
-        } else {
-            "状態: 未設定"
+    private fun renderSettings(st: EchoMuseUiState) {
+        fun TextView.selectOption(selected: Boolean) {
+            if (tag == selected) return
+            tag = selected
+            isSelected = selected
+            setTextColor(if (selected) ink else Color.WHITE)
+            background = if (selected) roundedBg(mint, 24f) else roundedBg(0x12FFFFFF, 24f, 0x2BFFFFFF, 1)
         }
-        setCardPairBody.text = if (st.isPaired) {
-            "ペアリング済み (${st.nodeId})\nBLE名: ${st.bleName} / ${st.linkStatusText}"
-        } else {
-            "未ペアリング / BLE名: ${st.bleName}"
-        }
-        val sensLabel = when (st.wakeSensitivity) {
-            WakeSensitivity.LOW -> "低 (誤反応最小)"
-            WakeSensitivity.DEFAULT -> "標準"
-            WakeSensitivity.HIGH -> "高 (高感度)"
-        }
-        setCardWakeBody.text = "感度: $sensLabel / 待受: ${if (st.wakeListeningActive) "動作中" else "停止"}\n" +
-            "マイクRMS: ${st.micRms} / 直近スコア: ${"%.2f".format(st.lastWakeScore)}"
-        val modeLabel = if (st.videoCallEnabled) "🎬 ライブ動画（動くMuse）" else "🎙 音声＋日本語字幕"
-        val avatarLabel = when {
-            st.avatarAssets.idleClip != null -> "動画＋静止画 同期済み"
-            st.avatarAssets.stillFile != null -> "静止画 同期済み"
-            else -> "同期中..."
-        }
-        setCardDisplayBody.text = "通話: $modeLabel\nアバター: $avatarLabel / 減光: ${if (st.nightDimEnabled) "ON" else "OFF"}"
+        wakeSwitch.isChecked = st.wakeWordEnabled
+        sensitivityButtons.forEach { (level, button) -> button.selectOption(level == st.wakeSensitivity) }
+        modeButtons.forEachIndexed { i, button -> button.selectOption((i == 1) == st.videoCallEnabled) }
+        tokenStatus.text = if (st.hasSdkToken) "登録済み" else "未登録"
+        pairStatus.text = st.bleName + " ・ " + if (st.isPaired) st.linkStatusText else "未接続"
     }
 
     private fun stillCacheKey(assets: AvatarAssets): String? {
         val file = assets.stillFile?.takeIf { it.isFile } ?: return null
         return "${file.absolutePath}|${assets.revision}|${assets.stillVersion}|${file.lastModified()}|${file.length()}"
-    }
-
-    private fun idleCacheKey(assets: AvatarAssets): String? {
-        val file = assets.idleClip?.takeIf { it.isFile } ?: return null
-        return "${file.absolutePath}|${assets.revision}|${assets.idleVersion}|${file.lastModified()}|${file.length()}"
     }
 
     private fun ensureStillBitmapLoaded(assets: AvatarAssets) {
@@ -1560,56 +1169,70 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startStandbyClip(clipFile: File, clipKey: String) {
-        val surf = standbySurface ?: return
-        if (standbyPlayingClipKey == clipKey && standbyPlayer != null) return
-        releaseStandbyPlayer()
-        val path = clipFile.absolutePath
-        try {
-            val mp = MediaPlayer().apply {
-                setDataSource(path)
-                setSurface(surf)
-                setVolume(0f, 0f)
-                isLooping = true
-                setOnVideoSizeChangedListener { _, w, h ->
-                    if (w > 0 && h > 0) {
-                        standbyClipVideoW = w
-                        standbyClipVideoH = h
-                        applyAspectFitMatrix(standbyAvatarVideo, w, h)
-                    }
-                }
-                setOnPreparedListener { player ->
-                    if (player === standbyPlayer) {
-                        player.start()
-                    }
-                }
-                setOnErrorListener { _, _, _ ->
-                    releaseStandbyPlayer()
-                    true
-                }
-                prepareAsync()
+    private fun avatarVideo() = TextureView(this).apply {
+        visibility = View.GONE
+        isOpaque = false
+        val view = this
+        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                if (resumed && view.isShown) renderState(EchoMuseRuntime.state.value)
             }
-            standbyPlayer = mp
-            standbyPlayingClipKey = clipKey
-        } catch (_: Exception) {
-            releaseStandbyPlayer()
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                if (view === clipTarget) clipPlayer?.let { applyAspectFitMatrix(view, it.videoWidth, it.videoHeight) }
+            }
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                if (view === clipTarget) releaseClip()
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
         }
     }
 
-    private fun releaseStandbyPlayer() {
-        val mp = standbyPlayer
-        standbyPlayer = null
-        standbyPlayingClipKey = null
-        if (mp != null) {
+    private fun showClip(view: TextureView, file: File?, assets: AvatarAssets) {
+        view.visibility = if (file == null) View.GONE else View.VISIBLE
+        if (view === clipTarget && playingClip == file && playingAssets == assets) return
+        releaseClip()
+        if (!resumed || file == null) return
+        val texture = view.surfaceTexture ?: return
+        val player = MediaPlayer()
+        clipPlayer = player
+        clipTarget = view
+        playingClip = file
+        playingAssets = assets
+        try {
+            player.setDataSource(file.absolutePath)
+            val surface = Surface(texture)
             try {
-                mp.stop()
-            } catch (_: Exception) {
+                player.setSurface(surface)
+            } finally {
+                surface.release()
             }
-            try {
-                mp.release()
-            } catch (_: Exception) {
+            player.setVolume(0f, 0f)
+            player.isLooping = true
+            player.setOnVideoSizeChangedListener { mp, w, h ->
+                if (mp === clipPlayer) applyAspectFitMatrix(view, w, h)
             }
+            player.setOnPreparedListener { if (it === clipPlayer) it.start() }
+            player.setOnErrorListener { mp, _, _ ->
+                if (mp === clipPlayer) releaseClip()
+                true
+            }
+            player.prepareAsync()
+        } catch (_: Exception) {
+            releaseClip()
         }
+    }
+
+    private fun releaseClip() {
+        val player = clipPlayer
+        clipPlayer = null
+        clipTarget = null
+        playingClip = null
+        playingAssets = null
+        player?.release()
     }
 
     private fun applyAspectFitMatrix(view: TextureView, videoW: Int, videoH: Int) {
