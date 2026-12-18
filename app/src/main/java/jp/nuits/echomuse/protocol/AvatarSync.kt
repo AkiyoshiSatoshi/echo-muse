@@ -99,7 +99,7 @@ object AvatarSync {
 
     private fun pickAppearanceUrl(obj: JSONObject?): String? {
         if (obj == null) return null
-        for (key in arrayOf("dark", "light")) {
+        for (key in arrayOf("light", "dark")) {
             val url = obj.optString(key, "").trim()
             if (url.startsWith(AVATAR_PREFIX) && url.length < 1024 && !url.contains('\r') && !url.contains('\n')) {
                 return url
@@ -244,7 +244,6 @@ object AvatarSync {
                 savedStillUrl = stillUrl
                 anyUpdated = true
                 Log.i(TAG, "Saved avatar still (${bytes.size} bytes, v=$stillVersion)")
-                onUpdate(AvatarAssets(revision, stillFile, idleFile, wakingFile, workingFile, stillVersion, idleVersion))
             } else {
                 anyDownloadFailed = true
             }
@@ -276,7 +275,6 @@ object AvatarSync {
             idleVersion = versionSeq.incrementAndGet()
             savedIdleUrl = idleUrl!!
             anyUpdated = true
-            onUpdate(AvatarAssets(revision, stillFile, idleFile, wakingFile, workingFile, stillVersion, idleVersion))
         }
         val (newWakingFile, wakingUpdated) = fetchClip(wakingUrl, cached.wakingUrl, "waking.mp4", wakingFile)
         wakingFile = newWakingFile
