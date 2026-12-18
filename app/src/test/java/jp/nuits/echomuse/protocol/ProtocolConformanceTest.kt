@@ -10,13 +10,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import jp.nuits.echomuse.rtc.H264Depacketizer
+import jp.nuits.echomuse.rtc.JoinAnswer
 import jp.nuits.echomuse.rtc.Pcm24To48Upsampler
 import jp.nuits.echomuse.rtc.Pcm48To24Downsampler
 import jp.nuits.echomuse.rtc.RtcJoin
+import jp.nuits.echomuse.rtc.RtcMediaSession
 import jp.nuits.echomuse.rtc.RtcStun
 import jp.nuits.echomuse.rtc.RtpCodec
 import jp.nuits.echomuse.rtc.SrtpException
 import jp.nuits.echomuse.rtc.SrtpSession
+import jp.nuits.echomuse.wakeword.PreRollFrameBuffer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -368,5 +376,129 @@ class ProtocolConformanceTest {
         assertEquals(3840, up.size)
         val down = Pcm48To24Downsampler().feed(up)
         assertEquals(1920, down.size)
+    }
+
+    @Test
+    fun preRollFrameBufferDiscardsWakeWordAndChimeBleedAndBoundsOverflow() {
+        val buf = PreRollFrameBuffer(maxPreRollFrames = 5, maxStartupFrames = 4)
+        // Push "Hey Muse" wake-word frames while in standby
+        for (i in 1..5) {
+            buf.pushFrame(byteArrayOf(i.toByte()), nowElapsedMs = i * 40L)
+        }
+        assertNull(buf.pollTriggeredFrame())
+
+        // Trigger wake-word capture: must discard pre-wake "Hey Muse" frames and suppress wake chime window
+        buf.startCapture(includePreRoll = false, muteUntilElapsedMs = 500L)
+        assertEquals(0, buf.preRollBytesAtTrigger)
+        assertNull(buf.pollTriggeredFrame())
+
+        // Chime frames before 500ms are suppressed
+        buf.pushFrame(byteArrayOf(99), nowElapsedMs = 300L)
+        buf.pushFrame(byteArrayOf(98), nowElapsedMs = 499L)
+        assertNull(buf.pollTriggeredFrame())
+
+        // Post-chime user speech frames are captured, and overflow drops oldest instead of crashing
+        for (v in 10..15) {
+            buf.pushFrame(byteArrayOf(v.toByte()), nowElapsedMs = 500L + v)
+        }
+        // Capacity is 4, so oldest (10, 11) were evicted and 12..15 remain
+        assertArrayEquals(byteArrayOf(12), buf.pollTriggeredFrame())
+        assertArrayEquals(byteArrayOf(13), buf.pollTriggeredFrame())
+
+        // Hangup reset immediately stops delivering frames
+        buf.reset()
+        assertNull(buf.pollTriggeredFrame())
+    }
+
+    @Test
+    fun rtcpByeDetectionHandlesSingleAndCompoundPackets() {
+        // Minimal RTCP Receiver Report (PT=201, length=1 -> 8 bytes)
+        val rr = byteArrayOf(0x80.toByte(), 201.toByte(), 0x00, 0x01, 0x00, 0x00, 0x00, 0xC8.toByte())
+        assertFalse(RtpCodec.containsRtcpBye(rr))
+
+        // RTCP BYE (PT=203, SC=1, length=1 -> 8 bytes)
+        val bye = byteArrayOf(0x81.toByte(), 203.toByte(), 0x00, 0x01, 0x00, 0x00, 0x00, 0xC8.toByte())
+        assertTrue(RtpCodec.containsRtcpBye(bye))
+
+        // Compound RR + BYE protected & unprotected over SRTCP
+        val key30 = ByteArray(30) { (it + 3).toByte() }
+        val protectedCompound = SrtpSession(key30).protectRtcp(rr + bye)
+        assertTrue(RtpCodec.isRtcp(protectedCompound))
+        val plainCompound = SrtpSession(key30).unprotectRtcp(protectedCompound)
+        assertTrue(RtpCodec.containsRtcpBye(plainCompound))
+    }
+
+    @Test
+    fun rtcMediaSessionConnectPropagatesCancellationWithoutWrappingAsIoException() = runBlocking {
+        val offer = RtcJoin.buildJoin(
+            threadId = null,
+            edgeHost = "127.0.0.1",
+            edgePort = 65530,
+            vipType = RtcJoin.ENDPOINT_TYPES.getValue("HATCH"),
+            video = true,
+        )
+        val answer = JoinAnswer(
+            serverUfrag = offer.serverUfrag,
+            status = 200,
+            ipv4 = "127.0.0.1",
+            ipv6 = "",
+        )
+        val session = RtcMediaSession(
+            offer = offer,
+            answer = answer,
+            host = "127.0.0.1",
+            port = 65530,
+            onAudio48k = {},
+            onVideoUnit = { _, _ -> },
+        )
+
+        var caught: Throwable? = null
+        val deferred = async(Dispatchers.IO) {
+            try {
+                session.connect(this, timeoutMs = 10_000L)
+            } catch (t: Throwable) {
+                caught = t
+                throw t
+            }
+        }
+        delay(80L)
+        deferred.cancel()
+        try {
+            deferred.await()
+        } catch (_: CancellationException) {
+        }
+        assertTrue(
+            "Cancelling ICE connect during hangup must throw CancellationException, got: $caught",
+            caught is CancellationException,
+        )
+    }
+
+    @Test
+    fun avatarSyncDetectsRevisionUrlMissingAndLegacyManifestChanges() {
+        val tmpDir = Files.createTempDirectory("echomuse-avatar-test").toFile()
+        try {
+            val existing = java.io.File(tmpDir, "still.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val urlA = "/api/gadget/identity/avatar?variant=base&media=image&appearance=dark"
+            val urlB = "/api/gadget/identity/avatar?variant=alt&media=image&appearance=dark"
+
+            // Unchanged revision, URL, and file -> skip download
+            assertFalse(AvatarSync.shouldFetchAsset(urlA, urlA, existing, "100", "100"))
+            // Changed revision with same URL -> re-download
+            assertTrue(AvatarSync.shouldFetchAsset(urlA, urlA, existing, "200", "100"))
+            // Same revision with changed URL -> re-download
+            assertTrue(AvatarSync.shouldFetchAsset(urlB, urlA, existing, "100", "100"))
+            // Legacy manifest without cached URL -> re-download once
+            assertTrue(AvatarSync.shouldFetchAsset(urlA, "", existing, "100", "100"))
+            // Missing or empty local file -> re-download
+            assertTrue(AvatarSync.shouldFetchAsset(urlA, urlA, null, "100", "100"))
+            val emptyFile = java.io.File(tmpDir, "empty.bin").apply { writeBytes(ByteArray(0)) }
+            assertTrue(AvatarSync.shouldFetchAsset(urlA, urlA, emptyFile, "100", "100"))
+            // Empty server revision -> re-check
+            assertTrue(AvatarSync.shouldFetchAsset(urlA, urlA, existing, "", ""))
+            // Absent remote URL -> do not fetch
+            assertFalse(AvatarSync.shouldFetchAsset(null, urlA, existing, "200", "100"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

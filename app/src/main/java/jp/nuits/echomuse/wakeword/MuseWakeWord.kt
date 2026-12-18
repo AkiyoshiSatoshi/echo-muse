@@ -81,9 +81,8 @@ class WakeWordDetector(
 }
 
 /**
- * Retains up to 1 second of 24 kHz mono PCM16LE pre-roll (25 x 40 ms frames = 48,000 bytes)
- * while waiting locally for "Hey Muse", then switches to queuing live frames into the active
- * voice call backlog (up to 91 seconds during VM wake + Noise handshake + call admission).
+ * Queues live 24 kHz mono PCM16LE frames for an active voice/video call while keeping
+ * pre-wake audio ("Hey Muse" itself) and wake-chime bleed out of the transmitted stream.
  */
 class PreRollFrameBuffer(
     private val maxPreRollFrames: Int = 25,
@@ -92,43 +91,72 @@ class PreRollFrameBuffer(
     private val lock = Any()
     private val preRoll = ArrayDeque<ByteArray>(maxPreRollFrames + 1)
     private val activeQueue = ArrayDeque<ByteArray>(256)
-    private var triggered = false
+    private var capturing = false
+    private var muteUntilElapsedMs = 0L
     var preRollBytesAtTrigger: Int = 0
         private set
 
-    fun pushPreRoll(frameBytes: ByteArray) {
+    fun pushFrame(frameBytes: ByteArray, nowElapsedMs: Long = android.os.SystemClock.elapsedRealtime()) {
         synchronized(lock) {
-            if (!triggered) {
-                if (preRoll.size >= maxPreRollFrames) {
-                    preRoll.removeFirst()
+            if (!capturing) {
+                if (maxPreRollFrames > 0) {
+                    while (preRoll.size >= maxPreRollFrames) {
+                        preRoll.removeFirst()
+                    }
+                    preRoll.addLast(frameBytes)
                 }
-                preRoll.addLast(frameBytes)
             } else {
-                if (activeQueue.size >= maxStartupFrames) {
-                    throw IllegalStateException("Voice call startup capture backlog exceeded 91s")
+                if (nowElapsedMs < muteUntilElapsedMs) {
+                    return
+                }
+                while (activeQueue.size >= maxStartupFrames) {
+                    activeQueue.removeFirst()
                 }
                 activeQueue.addLast(frameBytes)
             }
         }
     }
 
-    fun trigger() {
+    /**
+     * Begins queuing microphone frames for a call.
+     * When [includePreRoll] is false (default for wake-word activation), previously buffered
+     * audio containing the spoken "Hey Muse" wake phrase is discarded so it is never sent as
+     * a user utterance to Muse. Frames arriving before [muteUntilElapsedMs] (e.g. while the
+     * local wake chime plays) are also suppressed.
+     */
+    fun startCapture(
+        includePreRoll: Boolean = false,
+        muteUntilElapsedMs: Long = 0L,
+    ) {
         synchronized(lock) {
-            if (triggered) return
-            triggered = true
+            activeQueue.clear()
             var bytes = 0
-            while (preRoll.isNotEmpty()) {
-                val frame = preRoll.removeFirst()
-                bytes += frame.size
-                activeQueue.addLast(frame)
+            if (includePreRoll) {
+                while (preRoll.isNotEmpty()) {
+                    val frame = preRoll.removeFirst()
+                    bytes += frame.size
+                    activeQueue.addLast(frame)
+                }
+            } else {
+                preRoll.clear()
             }
             preRollBytesAtTrigger = bytes
+            this.muteUntilElapsedMs = muteUntilElapsedMs
+            capturing = true
+        }
+    }
+
+    fun muteUntil(untilElapsedMs: Long) {
+        synchronized(lock) {
+            if (untilElapsedMs > muteUntilElapsedMs) {
+                muteUntilElapsedMs = untilElapsedMs
+            }
         }
     }
 
     fun pollTriggeredFrame(): ByteArray? {
         synchronized(lock) {
-            return if (activeQueue.isEmpty()) null else activeQueue.removeFirst()
+            return if (!capturing || activeQueue.isEmpty()) null else activeQueue.removeFirst()
         }
     }
 
@@ -140,7 +168,8 @@ class PreRollFrameBuffer(
 
     fun reset() {
         synchronized(lock) {
-            triggered = false
+            capturing = false
+            muteUntilElapsedMs = 0L
             preRollBytesAtTrigger = 0
             preRoll.clear()
             activeQueue.clear()

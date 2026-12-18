@@ -149,7 +149,10 @@ object EarconPlayer {
 }
 
 class AndroidPcm24kTrack : VoicePcmSink {
-    private val lock = Any()
+    private val headLock = Any()
+    private val writeLock = Any()
+    private val released = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val flushGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     private val minBuf = AudioTrack.getMinBufferSize(
         RealtimeVoiceCall.SAMPLE_RATE,
         AudioFormat.CHANNEL_OUT_MONO,
@@ -182,7 +185,12 @@ class AndroidPcm24kTrack : VoicePcmSink {
     private var headWrapOffset = 0L
 
     private fun playedSamplesLocked(): Long {
-        val raw = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+        if (released.get()) return writtenSamples.get()
+        val raw = try {
+            track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+        } catch (_: Exception) {
+            return writtenSamples.get()
+        }
         if (raw < lastHeadUnsigned) {
             headWrapOffset += 0x100000000L
         }
@@ -191,48 +199,90 @@ class AndroidPcm24kTrack : VoicePcmSink {
     }
 
     override val queuedBytes: Int
-        get() = synchronized(lock) {
+        get() = synchronized(headLock) {
+            if (released.get()) return 0
             val pendingSamples = (writtenSamples.get() - playedSamplesLocked()).coerceAtLeast(0L)
             (pendingSamples * 2L).coerceAtMost(queueCapacityBytes.toLong()).toInt()
         }
 
-    override fun writePcm(pcm: ByteArray): Int = synchronized(lock) {
-        if (pcm.isEmpty()) return queuedBytes
-        var offset = 0
-        while (offset < pcm.size) {
-            val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-            if (written <= 0) break
-            offset += written
-            writtenSamples.addAndGet((written / 2).toLong())
+    override fun writePcm(pcm: ByteArray): Int {
+        if (pcm.isEmpty() || released.get()) return queuedBytes
+        val genAtStart = flushGeneration.get()
+        synchronized(writeLock) {
+            if (released.get() || flushGeneration.get() != genAtStart) return queuedBytes
+            var offset = 0
+            while (offset < pcm.size && !released.get() && flushGeneration.get() == genAtStart) {
+                val written = try {
+                    track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                } catch (_: Exception) {
+                    break
+                }
+                if (written <= 0) break
+                offset += written
+                if (!released.get() && flushGeneration.get() == genAtStart) {
+                    writtenSamples.addAndGet((written / 2).toLong())
+                }
+            }
+            if (!released.get() && flushGeneration.get() == genAtStart) {
+                try {
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                        track.play()
+                    }
+                } catch (_: Exception) {
+                }
+            }
         }
-        if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-            track.play()
-        }
-        queuedBytes
+        return queuedBytes
     }
 
-    override fun flushPcm(): Int = synchronized(lock) {
+    override fun flushPcm(): Int {
+        if (released.get()) return 0
+        flushGeneration.incrementAndGet()
         val discarded = queuedBytes
+        // Pause outside writeLock first so any in-flight WRITE_BLOCKING unblocks immediately.
         try {
             track.pause()
             track.flush()
-            writtenSamples.set(0L)
-            lastHeadUnsigned = 0L
-            headWrapOffset = 0L
-            track.play()
         } catch (_: Exception) {
         }
-        discarded
+        synchronized(writeLock) {
+            if (!released.get()) {
+                synchronized(headLock) {
+                    try {
+                        track.pause()
+                        track.flush()
+                        writtenSamples.set(0L)
+                        lastHeadUnsigned = 0L
+                        headWrapOffset = 0L
+                        track.play()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        return discarded
     }
 
-    fun release() = synchronized(lock) {
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        flushGeneration.incrementAndGet()
+        // Stop/flush outside writeLock first so any blocked writePcm returns immediately.
         try {
+            track.pause()
+            track.flush()
             track.stop()
         } catch (_: Exception) {
         }
-        try {
-            track.release()
-        } catch (_: Exception) {
+        synchronized(writeLock) {
+            synchronized(headLock) {
+                writtenSamples.set(0L)
+                lastHeadUnsigned = 0L
+                headWrapOffset = 0L
+            }
+            try {
+                track.release()
+            } catch (_: Exception) {
+            }
         }
     }
 }

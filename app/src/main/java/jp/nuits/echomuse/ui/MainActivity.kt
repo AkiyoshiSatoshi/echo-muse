@@ -52,6 +52,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import jp.nuits.echomuse.protocol.AvatarAssets
 import jp.nuits.echomuse.protocol.GadgetStateStore
 import jp.nuits.echomuse.service.CallPhase
 import jp.nuits.echomuse.service.EchoMuseRuntime
@@ -253,11 +254,11 @@ class MainActivity : Activity() {
     private lateinit var hangupBtn: LinearLayout
 
     // Avatar & live H.264 media state
-    private var loadedStillPath: String? = null
+    private var loadedStillKey: String? = null
     private var loadedStillBitmap: Bitmap? = null
     private var standbySurface: Surface? = null
     private var standbyPlayer: MediaPlayer? = null
-    private var standbyPlayingClipPath: String? = null
+    private var standbyPlayingClipKey: String? = null
     private var standbyClipVideoW: Int = 0
     private var standbyClipVideoH: Int = 0
     private var callLiveSurface: Surface? = null
@@ -301,6 +302,7 @@ class MainActivity : Activity() {
 
         buildLayout()
         applyImmersiveFullscreen()
+        window.decorView.post { applyImmersiveFullscreen() }
         requestRuntimePermissionsIfNeeded()
 
         uiScope.launch {
@@ -344,9 +346,41 @@ class MainActivity : Activity() {
         EchoMuseRuntime.refreshPermissions()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyImmersiveFullscreen()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyImmersiveFullscreen()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) {
+            settingsOverlay.visibility = View.GONE
+            return
+        }
+        val st = EchoMuseRuntime.state.value
+        when (st.effectiveStage) {
+            ScreenStage.CALL -> {
+                EchoMuseRuntime.hangupCall("back_button")
+                return
+            }
+            ScreenStage.SETUP -> {
+                if (st.setupOverrideStep != null && st.hasSdkToken && st.isPaired) {
+                    EchoMuseRuntime.openSetupStep(null)
+                    return
+                }
+            }
+            ScreenStage.STANDBY -> {
+                // Resident smart-display screen: ignore stray Back gestures so the UI stays visible.
+                return
+            }
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     override fun onPause() {
@@ -537,7 +571,9 @@ class MainActivity : Activity() {
                                 standbySurface = Surface(st)
                                 val state = EchoMuseRuntime.state.value
                                 if (state.effectiveStage == ScreenStage.STANDBY && state.errorSeverity == ErrorSeverity.NONE) {
-                                    state.avatarAssets.idleClip?.let { startStandbyClip(it) }
+                                    state.avatarAssets.idleClip?.let { clip ->
+                                        idleCacheKey(state.avatarAssets)?.let { key -> startStandbyClip(clip, key) }
+                                    }
                                 }
                             }
 
@@ -1136,9 +1172,20 @@ class MainActivity : Activity() {
     }
 
     private var lastAppliedDimBrightness: Boolean? = null
+    private var lastRenderedStage: ScreenStage? = null
 
     private fun renderState(st: EchoMuseUiState) {
         val stage = st.effectiveStage
+        if (stage != lastRenderedStage) {
+            lastRenderedStage = stage
+            applyImmersiveFullscreen()
+            if (stage == ScreenStage.CALL) {
+                // Always dismiss settings overlay when a call starts so the Hang-up button is never covered.
+                settingsOverlay.visibility = View.GONE
+                lastLiveVideoW = 0
+                lastLiveVideoH = 0
+            }
+        }
         val applyLowBrightness = st.nightDimEnabled && stage != ScreenStage.CALL
         dimScrimView.visibility = if (applyLowBrightness) View.VISIBLE else View.GONE
         if (lastAppliedDimBrightness != applyLowBrightness) {
@@ -1169,7 +1216,7 @@ class MainActivity : Activity() {
         if (stage != ScreenStage.STANDBY) {
             releaseStandbyPlayer()
         }
-        ensureStillBitmapLoaded(st.avatarAssets.stillFile)
+        ensureStillBitmapLoaded(st.avatarAssets)
 
         when (stage) {
             ScreenStage.STANDBY -> renderStandby(st)
@@ -1209,10 +1256,11 @@ class MainActivity : Activity() {
                 standbyAvatarImage.visibility = View.GONE
             }
             val idleClip = st.avatarAssets.idleClip
-            if (idleClip != null && idleClip.isFile) {
+            val idleKey = idleCacheKey(st.avatarAssets)
+            if (idleClip != null && idleKey != null) {
                 standbyAvatarVideo.visibility = View.VISIBLE
                 if (standbySurface != null) {
-                    startStandbyClip(idleClip)
+                    startStandbyClip(idleClip, idleKey)
                 }
             } else {
                 standbyAvatarVideo.visibility = View.GONE
@@ -1310,7 +1358,8 @@ class MainActivity : Activity() {
         if (st.videoCallEnabled) {
             captionScrollView.visibility = View.GONE
             jumpLatestBtn.visibility = View.GONE
-            callLiveVideoView.visibility = View.VISIBLE
+            // INVISIBLE keeps TextureView's Surface alive for MediaCodec attach while hiding stale frames from an earlier call.
+            callLiveVideoView.visibility = if (st.liveVideoActive) View.VISIBLE else View.INVISIBLE
             callBodyFrame.background = if (st.liveVideoActive) {
                 roundedBg(Color.WHITE, dp(16).toFloat(), 0xFF334155.toInt(), dp(1))
             } else {
@@ -1361,8 +1410,8 @@ class MainActivity : Activity() {
             }
         }
 
-        // Upper rail slot: Barge-in active in Voice+Captions mode while SPEAKING; live status badge in Video mode
-        if (!st.videoCallEnabled && st.callPhase == CallPhase.SPEAKING) {
+        // Upper rail slot: Barge-in active while Muse is SPEAKING in both Video and Voice+Captions modes
+        if (st.callPhase == CallPhase.SPEAKING) {
             bargeInBtn.isClickable = true
             bargeInBtn.background = roundedBg(0xFF102A3F.toInt(), dp(18).toFloat(), 0xFF00D4FF.toInt(), dp(2))
             bargeInTitle.text = "🎤 割り込む"
@@ -1485,10 +1534,21 @@ class MainActivity : Activity() {
         setCardDisplayBody.text = "通話: $modeLabel\nアバター: $avatarLabel / 減光: ${if (st.nightDimEnabled) "ON" else "OFF"}"
     }
 
-    private fun ensureStillBitmapLoaded(stillFile: File?) {
-        val path = stillFile?.takeIf { it.isFile }?.absolutePath
-        if (path == loadedStillPath) return
-        loadedStillPath = path
+    private fun stillCacheKey(assets: AvatarAssets): String? {
+        val file = assets.stillFile?.takeIf { it.isFile } ?: return null
+        return "${file.absolutePath}|${assets.revision}|${assets.stillVersion}|${file.lastModified()}|${file.length()}"
+    }
+
+    private fun idleCacheKey(assets: AvatarAssets): String? {
+        val file = assets.idleClip?.takeIf { it.isFile } ?: return null
+        return "${file.absolutePath}|${assets.revision}|${assets.idleVersion}|${file.lastModified()}|${file.length()}"
+    }
+
+    private fun ensureStillBitmapLoaded(assets: AvatarAssets) {
+        val key = stillCacheKey(assets)
+        if (key == loadedStillKey) return
+        loadedStillKey = key
+        val path = assets.stillFile?.takeIf { it.isFile }?.absolutePath
         loadedStillBitmap = if (path != null) {
             try {
                 BitmapFactory.decodeFile(path)
@@ -1500,11 +1560,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startStandbyClip(clipFile: File) {
+    private fun startStandbyClip(clipFile: File, clipKey: String) {
         val surf = standbySurface ?: return
-        val path = clipFile.absolutePath
-        if (standbyPlayingClipPath == path && standbyPlayer != null) return
+        if (standbyPlayingClipKey == clipKey && standbyPlayer != null) return
         releaseStandbyPlayer()
+        val path = clipFile.absolutePath
         try {
             val mp = MediaPlayer().apply {
                 setDataSource(path)
@@ -1530,7 +1590,7 @@ class MainActivity : Activity() {
                 prepareAsync()
             }
             standbyPlayer = mp
-            standbyPlayingClipPath = path
+            standbyPlayingClipKey = clipKey
         } catch (_: Exception) {
             releaseStandbyPlayer()
         }
@@ -1539,7 +1599,7 @@ class MainActivity : Activity() {
     private fun releaseStandbyPlayer() {
         val mp = standbyPlayer
         standbyPlayer = null
-        standbyPlayingClipPath = null
+        standbyPlayingClipKey = null
         if (mp != null) {
             try {
                 mp.stop()

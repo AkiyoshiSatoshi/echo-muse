@@ -10,6 +10,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -244,6 +245,7 @@ class RealtimeVoiceCall(
     private val overallTimeoutSec: Double = 300.0,
     private val speechTimeoutSec: Double? = null,
     private val speechAfterBytes: Int = 0,
+    private val onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
     private val onEvent: (VoiceCallEvent) -> Unit = {},
 ) {
     companion object {
@@ -255,6 +257,8 @@ class RealtimeVoiceCall(
         const val MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 4
         const val MAX_PLAYBACK_BYTES = SAMPLE_RATE * 2 * 5
         const val SETTLE_MS = 250L
+        private const val ACTIVITY_SPEECH_RMS = 450
+        private const val ACTIVITY_CONSECUTIVE_FRAMES = 2 // >= 80ms sustained speech
 
         private val ISO_MS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
             .withZone(ZoneOffset.UTC)
@@ -320,6 +324,12 @@ class RealtimeVoiceCall(
     @Volatile
     private var lastActivityMs = System.currentTimeMillis()
 
+    @Volatile
+    private var serverConfirmedSpeech = false
+
+    @Volatile
+    private var fatalStreamError: Throwable? = null
+
     private val activeTurns = LinkedHashMap<String, String>()
     private val settledTurns = LinkedHashMap<String, String>()
     private var latestResponseId: String? = null
@@ -381,7 +391,14 @@ class RealtimeVoiceCall(
                 inputJob.cancel()
                 playJob.cancel()
                 watchdogJob.cancel()
+                withTimeoutOrNull(400L) {
+                    recvJob.join()
+                    inputJob.join()
+                    playJob.join()
+                    watchdogJob.join()
+                }
             }
+            fatalStreamError?.let { throw it }
         } catch (e: CancellationException) {
             remoteEnded = true
             throw e
@@ -475,6 +492,7 @@ class RealtimeVoiceCall(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            fatalStreamError = e
             if (!ready.isCompleted) ready.completeExceptionally(e)
             stopRequested.complete("error:${e.message ?: e.javaClass.simpleName}")
         }
@@ -513,6 +531,7 @@ class RealtimeVoiceCall(
                 heldByServer = h
             }
             "input_audio_buffer.speech_started" -> {
+                serverConfirmedSpeech = true
                 lastActivityMs = System.currentTimeMillis()
             }
             "conversation.item.added" -> {
@@ -532,6 +551,7 @@ class RealtimeVoiceCall(
                 val subId = ReplyGate.identifier(event.opt("submission_message_id"))
                 val itemId = ReplyGate.identifier(event.opt("item_id"))
                 if (subId != null && itemId != null) {
+                    serverConfirmedSpeech = true
                     synchronized(lock) {
                         if (subId !in activeTurns && subId !in settledTurns) {
                             activeTurns[subId] = itemId
@@ -721,9 +741,17 @@ class RealtimeVoiceCall(
         }
     }
 
+    private fun isSpeakingOrResponseOpen(): Boolean {
+        val hasOpenOrQueued = synchronized(lock) {
+            audibleFrames > 0 || replyGate.openResponse != null
+        }
+        return hasOpenOrQueued || sinkRef.queuedBytes > 0 || System.currentTimeMillis() < playingUntilMs
+    }
+
     private suspend fun inputLoop(source: VoicePcmSource) {
         ready.await()
         var lastSpeechMs = 0L
+        var consecutiveActivityFrames = 0
         var nextSendMs = System.currentTimeMillis()
         var sourceBytesRead = 0
         var quietLeftBytes: Double? = speechTimeoutSec?.let { it * SAMPLE_RATE * 2 }
@@ -745,10 +773,12 @@ class RealtimeVoiceCall(
             if (!eof) sourceBytesRead += rawFrame.size
 
             if (!eof && isMicGated()) {
+                consecutiveActivityFrames = 0
                 onEvent(VoiceCallEvent.AudioLevel(0, speaking = true))
                 continue
             }
             while (isMicGated() && !remoteEnded) {
+                consecutiveActivityFrames = 0
                 delay(FRAME_MS)
             }
             if (remoteEnded) break
@@ -756,11 +786,18 @@ class RealtimeVoiceCall(
             val epochSnap = micEpoch
             val now = System.currentTimeMillis()
             val rms = pcmRms(rawFrame)
-            onEvent(VoiceCallEvent.AudioLevel(rms, speaking = false))
+            onEvent(VoiceCallEvent.AudioLevel(rms, speaking = isSpeakingOrResponseOpen()))
 
             if (rms >= maxOf(300, micThreshold)) {
-                lastActivityMs = now
                 lastSpeechMs = now
+            }
+            if (rms >= maxOf(ACTIVITY_SPEECH_RMS, micThreshold)) {
+                consecutiveActivityFrames += 1
+                if (consecutiveActivityFrames >= ACTIVITY_CONSECUTIVE_FRAMES) {
+                    lastActivityMs = now
+                }
+            } else {
+                consecutiveActivityFrames = 0
             }
             val muted = eof || (rms < micThreshold && now - lastSpeechMs > 400L)
             val sendFrame = if (muted) ByteArray(rawFrame.size) else rawFrame
@@ -783,7 +820,9 @@ class RealtimeVoiceCall(
             }
 
             if (quietLeftBytes != null && (eof || pos >= speechAfterBytes)) {
-                quietLeftBytes = if (!muted && rms >= 300) null else quietLeftBytes - sendFrame.size
+                val sustainedSpeech = (!muted && consecutiveActivityFrames >= ACTIVITY_CONSECUTIVE_FRAMES) ||
+                    serverConfirmedSpeech
+                quietLeftBytes = if (sustainedSpeech) null else quietLeftBytes - sendFrame.size
                 if (quietLeftBytes != null && quietLeftBytes <= 0.0) {
                     stopRequested.complete("no_speech")
                     return
@@ -801,9 +840,16 @@ class RealtimeVoiceCall(
     }
 
     private suspend fun playLoop() {
+        var reportedSpeaking = false
         while (!remoteEnded || synchronized(lock) { playbackQueue.isNotEmpty() }) {
             val next = synchronized(lock) { playbackQueue.peekFirst() }
             if (next == null) {
+                val now = System.currentTimeMillis()
+                val stillSpeaking = isSpeakingOrResponseOpen()
+                if (reportedSpeaking && !stillSpeaking) {
+                    reportedSpeaking = false
+                    onEvent(VoiceCallEvent.AudioLevel(0, speaking = false))
+                }
                 delay(10L)
                 continue
             }
@@ -820,8 +866,10 @@ class RealtimeVoiceCall(
             val now = System.currentTimeMillis()
             val heldMs = (pendingBytes * 1000L) / (SAMPLE_RATE * 2)
             if (next.audible) {
-                playingUntilMs = now + heldMs + SETTLE_MS
+                serverConfirmedSpeech = true
+                playingUntilMs = maxOf(playingUntilMs, now + heldMs + SETTLE_MS)
                 lastActivityMs = now
+                reportedSpeaking = true
                 onEvent(VoiceCallEvent.AudioLevel(0, speaking = true))
             }
         }
@@ -852,28 +900,47 @@ class RealtimeVoiceCall(
     }
 
     private suspend fun cleanupRemoteCall() {
+        var bodyBytes: ByteArray? = null
+        var acknowledged = false
         try {
-            withTimeout(8_000L) {
+            withTimeout(6_000L) {
                 if (admissionSent) {
                     val endedAt = maxOf(Instant.now(), startedAt.plusMillis(1))
-                    val body = JSONObject()
+                    bodyBytes = JSONObject()
                         .put("call_id", callId)
                         .put("call_started_at", ISO_MS_FMT.format(startedAt))
                         .put("call_ended_at", ISO_MS_FMT.format(endedAt))
+                        .toString()
+                        .toByteArray(Charsets.UTF_8)
                     try {
-                        session.request(
-                            "POST",
-                            "/voice/end-call",
-                            body = body.toString().toByteArray(Charsets.UTF_8),
-                            headers = listOf(NoiseHeader("Content-Type", "application/json")),
-                            timeoutMs = 6_000L,
-                        )
+                        if (session.isReadyAndOpen) {
+                            val (status, resp) = session.request(
+                                "POST",
+                                "/voice/end-call",
+                                body = bodyBytes!!,
+                                headers = listOf(NoiseHeader("Content-Type", "application/json")),
+                                timeoutMs = 4_500L,
+                            )
+                            if (status in 200..299) {
+                                val json = runCatching { JSONObject(String(resp, Charsets.UTF_8)) }.getOrNull()
+                                val res = json?.optJSONObject("result")
+                                if (json?.optBoolean("ok", false) == true && res?.optBoolean("ok", false) == true) {
+                                    acknowledged = true
+                                }
+                            }
+                        }
                     } catch (_: Exception) {
                     }
                 }
-                stream?.close()
+                try {
+                    stream?.close()
+                } catch (_: Exception) {
+                }
             }
         } catch (_: Exception) {
+        }
+        if (admissionSent && !acknowledged && bodyBytes != null) {
+            onRemoteCleanupFailed?.invoke(callId, bodyBytes!!)
         }
     }
 }
