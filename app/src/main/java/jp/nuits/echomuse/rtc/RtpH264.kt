@@ -27,6 +27,26 @@ object RtpCodec {
         return pt in 192..223
     }
 
+    /**
+     * Inspects a decrypted (compound) RTCP packet per RFC 3550 and returns true if any
+     * sub-packet is an RTCP BYE (PT = 203).
+     */
+    fun containsRtcpBye(plainRtcp: ByteArray): Boolean {
+        var offset = 0
+        while (offset + 4 <= plainRtcp.size) {
+            val b0 = plainRtcp[offset].toInt() and 0xFF
+            if ((b0 ushr 6) != 2) return false
+            val pt = plainRtcp[offset + 1].toInt() and 0xFF
+            val words = ((plainRtcp[offset + 2].toInt() and 0xFF) shl 8) or
+                (plainRtcp[offset + 3].toInt() and 0xFF)
+            val packetBytes = (words + 1) * 4
+            if (packetBytes <= 0 || offset + packetBytes > plainRtcp.size) return false
+            if (pt == 203) return true
+            offset += packetBytes
+        }
+        return false
+    }
+
     fun parseRtp(data: ByteArray): RtpPacket {
         if (data.size < 12) throw IllegalArgumentException("not RTP")
         val b0 = data[0].toInt() and 0xFF

@@ -2,9 +2,11 @@ package jp.nuits.echomuse.protocol
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -493,7 +495,10 @@ class LinkSession(
     private var controlStreamId = 0L
     private var registerReqId = ""
     private val controlDecoder = ControlFraming.Decoder()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionExceptionHandler = CoroutineExceptionHandler { _, _ ->
+        // Prevent uncaught child coroutine exceptions in SupervisorJob from crashing Android process.
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + sessionExceptionHandler)
 
     @Volatile
     var museName: String? = null
@@ -573,6 +578,8 @@ class LinkSession(
         try {
             val httpCode = try {
                 withTimeout(20_000L) { upgradeStatus.await() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return LinkOutcome.CLOSED
             }
@@ -603,22 +610,29 @@ class LinkSession(
             transportActive = true
             transportReady.complete(Unit)
 
-            val readerJob = scope.launch {
-                readLoop()
-            }
             val outcomeDeferred = CompletableDeferred<LinkOutcome>()
-            readerJob.invokeOnCompletion { err ->
-                val out = when {
-                    stopSignal.isCompleted -> LinkOutcome.STOPPED
-                    err is UnpairedSignal -> LinkOutcome.UNPAIRED
-                    else -> LinkOutcome.CLOSED
+            val readerJob = scope.launch {
+                try {
+                    readLoop()
+                    val out = if (stopSignal.isCompleted) LinkOutcome.STOPPED else LinkOutcome.CLOSED
+                    outcomeDeferred.complete(out)
+                } catch (_: CancellationException) {
+                    val out = if (stopSignal.isCompleted) LinkOutcome.STOPPED else LinkOutcome.CLOSED
+                    outcomeDeferred.complete(out)
+                } catch (_: UnpairedSignal) {
+                    outcomeDeferred.complete(LinkOutcome.UNPAIRED)
+                } catch (_: Throwable) {
+                    val out = if (stopSignal.isCompleted) LinkOutcome.STOPPED else LinkOutcome.CLOSED
+                    outcomeDeferred.complete(out)
                 }
-                outcomeDeferred.complete(out)
             }
             val stopWatcher = scope.launch {
-                stopSignal.await()
-                outcomeDeferred.complete(LinkOutcome.STOPPED)
-                readerJob.cancel()
+                try {
+                    stopSignal.await()
+                    outcomeDeferred.complete(LinkOutcome.STOPPED)
+                    readerJob.cancel()
+                } catch (_: CancellationException) {
+                }
             }
             val finalOutcome = outcomeDeferred.await()
             stopWatcher.cancel()
@@ -632,13 +646,21 @@ class LinkSession(
             transportActive = false
             val err = IOException("Noise session ended")
             if (!transportReady.isCompleted) transportReady.completeExceptionally(err)
+            scope.cancel()
+            wsEvents.close()
             for (s in streams.values) s.fail(err)
             streams.clear()
             for (b in bufferedRequests.values) b.done.completeExceptionally(err)
             bufferedRequests.clear()
             try {
-                socket.close(1000, null)
+                if (!socket.close(1000, null)) {
+                    socket.cancel()
+                }
             } catch (_: Exception) {
+                try {
+                    socket.cancel()
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -735,8 +757,11 @@ class LinkSession(
                 if (!hasErr && okField) {
                     onRegistered(museName)
                     scope.launch {
+                        val before = museName
                         fetchMuseName()
-                        onRegistered(museName)
+                        if (museName != before && !museName.isNullOrBlank()) {
+                            onRegistered(museName)
+                        }
                     }
                 }
             } else if (event == "link.unpaired" || event == "node.unpaired" || method == "link.unpaired") {
