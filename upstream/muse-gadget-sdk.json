@@ -1,0 +1,265 @@
+{
+  "repo": "https://github.com/facebookincubator/muse-gadget-sdk.git",
+  "branch": "main",
+  "baselineCommit": "31cc6f6c244970e3c8ab7bbda42af8a4b1375822",
+  "baselineCommitDate": "2026-12-18T23:26:42-08:00",
+  "baselineSubject": "esp32: set up Wi-Fi from a phone on the Waveshare S3-18 (off by default) (#886)",
+  "scopeRules": [
+    {
+      "patterns": [
+        "linux/src/musegadget/rtc/*",
+        "linux/src/musegadget/video_call.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/rtc"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/voice_*.py",
+        "linux/src/musegadget/*avatar*.py",
+        "linux/tests/vectors/realtime_voice.json"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol"
+      ]
+    },
+    {
+      "patterns": [
+        "esp32/components/muse_wakeword/**/*",
+        "linux/wakeword/**/*",
+        "linux/src/musegadget/wakeword*.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "scripts/build_wakeword.py",
+        "native"
+      ]
+    },
+    {
+      "patterns": [
+        "protocols/VIDEO.md",
+        "protocols/PIXEL_AVATAR.md",
+        "linux/tests/test_voice*.py",
+        "linux/tests/test_video*.py",
+        "linux/tests/test_rtc*.py",
+        "linux/tests/rtc_fake_edge.py",
+        "linux/tests/*avatar*",
+        "linux/tests/*wakeword*"
+      ],
+      "category": "review_test",
+      "kotlinTargets": [
+        "tools/interop",
+        "app/src/main/java/jp/nuits/echomuse/rtc",
+        "app/src/main/java/jp/nuits/echomuse/protocol"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/noise/*"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/ble_framing.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/pairing.py",
+        "linux/src/musegadget/pair.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/ble_server.py",
+        "linux/src/musegadget/ble_setup.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/muse_api.py",
+        "linux/src/musegadget/server_hosts.py",
+        "linux/src/musegadget/tls.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/identity.py",
+        "linux/src/musegadget/config.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/link_client.py",
+        "linux/src/musegadget/streaming.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/service.py",
+        "linux/src/musegadget/device_guide.py"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/tests/vectors/link_pairing_v5.json",
+        "linux/tests/vectors/distrusted_roots.pem",
+        "protocols/test-vectors/vm-select-v1.json"
+      ],
+      "category": "in_scope",
+      "kotlinTargets": [
+        "app/src/main/java/jp/nuits/echomuse/protocol",
+        "app/src/main/java/jp/nuits/echomuse/service"
+      ]
+    },
+    {
+      "patterns": [
+        "protocols/README.md",
+        "protocols/DEVICE.md",
+        "linux/pyproject.toml",
+        "linux/src/musegadget/__init__.py",
+        "linux/tests/test_ble_framing.py",
+        "linux/tests/test_ble_setup.py",
+        "linux/tests/test_config.py",
+        "linux/tests/test_identity.py",
+        "linux/tests/test_link_client.py",
+        "linux/tests/test_link_receive.py",
+        "linux/tests/test_link_transport.py",
+        "linux/tests/test_muse_api.py",
+        "linux/tests/test_pair.py",
+        "linux/tests/test_pairing.py",
+        "linux/tests/test_redirect_origin.py",
+        "linux/tests/test_server_hosts.py",
+        "linux/tests/test_service.py",
+        "linux/tests/test_spoken_turns.py",
+        "linux/tests/test_stream_close.py",
+        "linux/tests/test_streaming.py",
+        "linux/tests/test_tls.py",
+        "linux/tests/test_token_rotation.py"
+      ],
+      "category": "review_test",
+      "kotlinTargets": [
+        "tools/interop",
+        "app/src/test"
+      ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/muse_turn.py",
+        "protocols/test-vectors/reply-text-v1.json",
+        "linux/tests/test_muse_turn.py",
+        "linux/tests/test_send_and_wait.py",
+        "linux/tests/test_send_user_msg.py",
+        "beken/*",
+        "beken/**/*",
+        "android/*",
+        "android/**/*",
+        "avatar_pixel/*",
+        "avatar_pixel/**/*",
+        "esp32/*",
+        "esp32/**/*",
+        "ios/*",
+        "ios/**/*",
+        "skills/*",
+        "skills/**/*",
+        "tools/*",
+        "tools/**/*",
+        "web-flasher/*",
+        "web-flasher/**/*",
+        "xplat/*",
+        "xplat/**/*",
+        "zephyr/*",
+        "zephyr/**/*",
+        "protocols/mgcommands.h",
+        "protocols/UI.md",
+        "protocols/MIRROR.md",
+        "protocols/ERROR_REPORT.md",
+        "protocols/test-vectors/README.md",
+        "protocols/test-vectors/mg-*",
+        "protocols/test-vectors/mg_*",
+        "linux/src/musegadget/executor.py",
+        "linux/src/musegadget/fileops.py",
+        "linux/src/musegadget/commands.py",
+        "linux/src/musegadget/reaper.py",
+        "linux/src/musegadget/network.py",
+        "linux/src/musegadget/cli.py",
+        "linux/src/musegadget/__main__.py",
+        "linux/src/musegadget/terminal_chat*.py",
+        "linux/src/musegadget/doctor.py",
+        "linux/src/musegadget/error_report.py",
+        "linux/src/musegadget/data/*",
+        "linux/tests/test_command*.py",
+        "linux/tests/test_executor.py",
+        "linux/tests/test_fileops.py",
+        "linux/tests/test_reaper.py",
+        "linux/tests/test_network*.py",
+        "linux/tests/test_terminal_chat*.py",
+        "linux/tests/test_doctor*.py",
+        "linux/tests/test_error_report.py",
+        "linux/tests/test_install_sh.py",
+        "linux/tests/test_pebble_ring_bridge.py",
+        "linux/tests/conftest.py",
+        "linux/docs/*",
+        "linux/docs/**/*",
+        "linux/examples/*",
+        "linux/examples/**/*",
+        "linux/install.sh",
+        "linux/README.md",
+        "linux/AGENTS.md",
+        "linux/.gitignore",
+        ".github/*",
+        ".github/**/*",
+        ".gitignore",
+        "CODE_OF_CONDUCT.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "README.md"
+      ],
+      "category": "excluded",
+      "kotlinTargets": []
+    }
+  ]
+}

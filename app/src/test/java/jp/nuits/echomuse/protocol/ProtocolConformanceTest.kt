@@ -25,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -45,21 +44,16 @@ class ProtocolConformanceTest {
     private fun bytesToHex(bytes: ByteArray): String =
         bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
-    private fun loadVectorJson(resourcePath: String, fallbackSdkPath: String): JSONObject {
-        val stream = javaClass.classLoader?.getResourceAsStream(resourcePath)
-        if (stream != null) {
-            return JSONObject(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+    private fun loadVectorJson(resourcePath: String): JSONObject {
+        val stream = checkNotNull(javaClass.classLoader?.getResourceAsStream(resourcePath)) {
+            "Missing test resource $resourcePath"
         }
-        val vectorFile = File("../downloads/muse-gadget-sdk/$fallbackSdkPath")
-            .takeIf { it.isFile }
-            ?: File("downloads/muse-gadget-sdk/$fallbackSdkPath")
-        assertTrue("Vector resource $resourcePath must exist", vectorFile.isFile)
-        return JSONObject(vectorFile.readText(Charsets.UTF_8))
+        return JSONObject(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
     }
 
     @Test
     fun officialLinkPairingV5VectorsPassBitForBit() {
-        val root = loadVectorJson("vectors/link_pairing_v5.json", "linux/tests/vectors/link_pairing_v5.json")
+        val root = loadVectorJson("vectors/link_pairing_v5.json")
         val vectors = root.getJSONArray("vectors")
         assertEquals(5, vectors.length())
 
@@ -171,7 +165,7 @@ class ProtocolConformanceTest {
 
     @Test
     fun officialVmSelectVectorsPass() {
-        val cases = loadVectorJson("vectors/vm-select-v1.json", "protocols/test-vectors/vm-select-v1.json")
+        val cases = loadVectorJson("vectors/vm-select-v1.json")
             .getJSONArray("cases")
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)

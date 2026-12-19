@@ -53,3 +53,11 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+tasks.register("interopClasspath") {
+    val tests = tasks.named<Test>("testDebugUnitTest")
+    dependsOn(tests.map { it.classpath })
+    doLast {
+        layout.buildDirectory.file("interop-classpath.txt").get().asFile.writeText(tests.get().classpath.asPath)
+    }
+}

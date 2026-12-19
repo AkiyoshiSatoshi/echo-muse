@@ -888,7 +888,7 @@ internal class RealtimeVoiceCall(
             }
         } catch (_: Exception) {
         }
-        if (admissionSent && !acknowledged && bodyBytes != null) {
+        if (admissionSent && !acknowledged && bodyBytes != null && session.isOwned()) {
             onRemoteCleanupFailed?.invoke(callId, bodyBytes!!)
         }
     }

@@ -28,10 +28,10 @@ Amazon Echo Show 5（第2世代 / `C76N8S` / コードネーム `cronos`、Linea
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-ネイティブライブラリ（`libmuse_wakeword.so` / `libmuse_opus.so`）をソースから再ビルドする場合は、Android NDK を導入したうえで `muse-gadget-sdk` を `downloads/muse-gadget-sdk` に取得してビルドスクリプトを実行します（`ANDROID_NDK_HOME` / `ANDROID_SDK_ROOT` または標準の Android SDK パスを自動検出します）。
+ネイティブライブラリ（`libmuse_wakeword.so` / `libmuse_opus.so`）をソースから再ビルドする場合は、Android NDK を導入したうえで `muse-gadget-sdk` を `.cache/muse-gadget-sdk` に取得してビルドスクリプトを実行します（`ANDROID_NDK_HOME` / `ANDROID_SDK_ROOT` または標準の Android SDK パスを自動検出します）。
 
 ```powershell
-git clone --depth 1 https://github.com/facebookincubator/muse-gadget-sdk.git downloads/muse-gadget-sdk
+mise run verify-interop
 python scripts/build_wakeword.py
 python scripts/build_opus.py
 ```

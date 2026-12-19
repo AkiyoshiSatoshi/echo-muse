@@ -11,12 +11,19 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
@@ -63,16 +70,55 @@ object MuseApi {
     const val NO_ANSWER = 0
     private const val RETRY_AFTER_MAX_S = 86400.0
     private val VM_LABEL_RE = Regex("^[A-Za-z0-9-]+$")
+    private val EXPLICIT_SCHEME_RE = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val SAFE_RETRY_AFTER_INTERCEPTOR = Interceptor { chain ->
+        val resp = chain.proceed(chain.request())
+        val ra = resp.header("Retry-After")?.trim()
+        if (ra != null && ra.length > 6 && ra.all { it in '0'..'9' }) {
+            val digits = ra.trimStart('0').ifEmpty { "0" }
+            val capped = if (digits.length > 6) "86400" else minOf(digits.toInt(), 86400).toString()
+            resp.newBuilder().header("Retry-After", capped).build()
+        } else {
+            resp
+        }
+    }
+    internal val SAFE_WS_RETRY_AFTER_INTERCEPTOR = Interceptor { chain ->
+        try {
+            chain.proceed(chain.request())
+        } catch (_: NumberFormatException) {
+            // OkHttp 4.12 skips networkInterceptors when forWebSocket=true, so
+            // RetryAndFollowUpInterceptor.retryAfter throws NumberFormatException on HTTP 503
+            // with a >9-digit Retry-After header. Return 503 cleanly instead of crashing Dispatcher.
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(503)
+                .message("Service Unavailable")
+                .header("Retry-After", "86400")
+                .body("".toResponseBody(null))
+                .build()
+        } catch (e: RuntimeException) {
+            throw IOException(e.message ?: "Unexpected HTTP client error", e)
+        }
+    }
 
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .build()
+    val httpClient: OkHttpClient by lazy {
+        val trust = MuseTrustManager()
+        val context = javax.net.ssl.SSLContext.getInstance("TLS")
+        context.init(null, arrayOf(trust), null)
+        OkHttpClient.Builder()
+            .sslSocketFactory(context.socketFactory, trust)
+            .addInterceptor(SAFE_WS_RETRY_AFTER_INTERCEPTOR)
+            .addNetworkInterceptor(SAFE_RETRY_AFTER_INTERCEPTOR)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun userAgent(): String = "musegadget/$APP_VERSION (Amazon Echo Show 5 2nd Gen; Android 11 armv7l)"
 
@@ -119,11 +165,42 @@ object MuseApi {
         else -> -1
     }
 
-    private fun executeWithinOrigin(initialRequest: Request): Response {
+    internal fun resolveSameOrigin(baseUrl: String, location: String): String? {
+        val baseUri = try {
+            URI(baseUrl)
+        } catch (_: Exception) {
+            return null
+        }
+        if (baseUri.userInfo != null) return null
+        val baseScheme = baseUri.scheme?.lowercase() ?: return null
+        val httpScheme = when (baseScheme) {
+            "http", "ws" -> "http"
+            "https", "wss" -> "https"
+            else -> return null
+        }
+        val hasExplicitScheme = EXPLICIT_SCHEME_RE.containsMatchIn(location)
+        if (hasExplicitScheme && location.substringBefore(':').lowercase() != baseScheme) {
+            return null
+        }
+        val httpBase = (httpScheme + baseUrl.substring(baseScheme.length)).toHttpUrlOrNull() ?: return null
+        if (httpBase.username.isNotEmpty() || httpBase.password.isNotEmpty()) return null
+        val httpLoc = if (hasExplicitScheme) httpScheme + location.substring(baseScheme.length) else location
+        val httpResolved = httpBase.resolve(httpLoc) ?: return null
+        if (httpResolved.username.isNotEmpty() || httpResolved.password.isNotEmpty()) return null
+        val resolved = baseScheme + httpResolved.toString().substring(httpScheme.length)
+        return resolved.takeIf { sameOrigin(baseUrl, it) }
+    }
+
+    internal fun executeWithinOrigin(initialRequest: Request, client: OkHttpClient = httpClient): Response {
+        val safeClient = if (SAFE_RETRY_AFTER_INTERCEPTOR in client.networkInterceptors) {
+            client
+        } else {
+            client.newBuilder().addNetworkInterceptor(SAFE_RETRY_AFTER_INTERCEPTOR).build()
+        }
         var req = initialRequest
         var redirects = 0
         while (true) {
-            val resp = httpClient.newCall(req).execute()
+            val resp = safeClient.newCall(req).execute()
             val code = resp.code
             if (code !in intArrayOf(301, 302, 303, 307, 308)) {
                 return resp
@@ -140,7 +217,7 @@ object MuseApi {
                 return resp
             }
             resp.close()
-            req = req.newBuilder().url(resolved).build()
+            req = req.newBuilder().url(resolved).removeHeader("Proxy-Authorization").build()
             redirects += 1
         }
     }
@@ -156,6 +233,8 @@ object MuseApi {
         val resp = try {
             executeWithinOrigin(req)
         } catch (_: IOException) {
+            return emptyList<MuseVmEntry>() to null
+        } catch (_: RuntimeException) {
             return emptyList<MuseVmEntry>() to null
         }
         resp.use { r ->
@@ -216,8 +295,24 @@ object MuseApi {
         null
     }
 
-    fun wakeVm(accessToken: String, vmId: String, apiRoot: String = ServerHosts.DEFAULT_API_BASE): WakeVmAnswer {
-        val body = JSONObject().put("vm_id", vmId).toString().toRequestBody(JSON_MEDIA)
+    private fun oneShotJsonBody(json: JSONObject): RequestBody = object : RequestBody() {
+        // Prevent automatic OkHttp retries (including 503 Retry-After: 0) from bypassing rate/rotation gates.
+        private val data = json.toString().toByteArray(Charsets.UTF_8)
+        override fun contentType() = JSON_MEDIA
+        override fun contentLength() = data.size.toLong()
+        override fun isOneShot() = true
+        override fun writeTo(sink: okio.BufferedSink) {
+            sink.write(data)
+        }
+    }
+
+    fun wakeVm(
+        accessToken: String,
+        vmId: String,
+        apiRoot: String = ServerHosts.DEFAULT_API_BASE,
+        client: OkHttpClient = httpClient,
+    ): WakeVmAnswer {
+        val body = oneShotJsonBody(JSONObject().put("vm_id", vmId))
         val req = Request.Builder()
             .url(apiRoot.trimEnd('/') + WAKE_PATH)
             .post(body)
@@ -226,8 +321,10 @@ object MuseApi {
             .header("User-Agent", userAgent())
             .build()
         val resp = try {
-            executeWithinOrigin(req)
+            executeWithinOrigin(req, client)
         } catch (_: IOException) {
+            return WakeVmAnswer(null)
+        } catch (_: RuntimeException) {
             return WakeVmAnswer(null)
         }
         resp.use { r ->
@@ -250,6 +347,7 @@ object MuseApi {
         deviceId: String,
         apiRoot: String = ServerHosts.DEFAULT_API_BASE,
         sdkToken: String? = null,
+        client: OkHttpClient = httpClient,
     ): TokenRefreshAnswer {
         val rawRefresh = refreshToken.substringAfterLast(':')
         val json = JSONObject().put("device_id", deviceId).apply {
@@ -257,16 +355,30 @@ object MuseApi {
         }
         val req = Request.Builder()
             .url(apiRoot.trimEnd('/') + REFRESH_PATH)
-            .post(json.toString().toRequestBody(JSON_MEDIA))
+            .post(oneShotJsonBody(json))
             .header("Authorization", "Bearer hatch_refresh:$rawRefresh")
             .header("User-Agent", userAgent())
             .build()
 
+        // The refresh token is in the headers. Track each redirect hop separately.
+        var headersStarted = false
+        val trackedClient = client.newBuilder()
+            .apply {
+                if (SAFE_RETRY_AFTER_INTERCEPTOR !in client.networkInterceptors) {
+                    addNetworkInterceptor(SAFE_RETRY_AFTER_INTERCEPTOR)
+                }
+            }
+            .eventListener(object : okhttp3.EventListener() {
+                override fun callStart(call: okhttp3.Call) { headersStarted = false }
+                override fun requestHeadersStart(call: okhttp3.Call) { headersStarted = true }
+            })
+            .build()
         val resp = try {
-            httpClient.newCall(req).execute()
+            executeWithinOrigin(req, trackedClient)
         } catch (_: IOException) {
-            // Note: OkHttp throws IOException on both connect and read timeouts; treat conservatively
-            return TokenRefreshAnswer(null, null, null)
+            return TokenRefreshAnswer(null, null, if (headersStarted) NO_ANSWER else null)
+        } catch (_: RuntimeException) {
+            return TokenRefreshAnswer(null, null, if (headersStarted) NO_ANSWER else null)
         }
         resp.use { r ->
             if (!r.isSuccessful) {
@@ -278,8 +390,8 @@ object MuseApi {
             } catch (_: Exception) {
                 return TokenRefreshAnswer(null, null, NO_ANSWER)
             }
-            val newAccess = payload.optString("access_token", "")
-            val newRefresh = payload.optString("refresh_token", "")
+            val newAccess = (payload.opt("access_token") as? String)?.trim().orEmpty()
+            val newRefresh = (payload.opt("refresh_token") as? String)?.trim().orEmpty()
             return if (newAccess.isNotEmpty() && newRefresh.isNotEmpty()) {
                 TokenRefreshAnswer(newAccess, newRefresh, 200)
             } else {
@@ -485,7 +597,15 @@ class LinkSession(
     private val onCommand: (name: String, params: JSONObject) -> JSONObject = { _, _ ->
         JSONObject().put("ok", false).put("error", "unsupported command")
     },
+    private val httpClient: OkHttpClient = MuseApi.httpClient,
+    private val handshakeTimeoutMs: Long = 20_000L,
+    private val noiseUrlOverride: String? = null,
 ) {
+    companion object {
+        private val nextSessionSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    }
+
+    internal val sessionSeq: Long = nextSessionSeq.incrementAndGet()
     private val sendMutex = Mutex()
     private val wsEvents = Channel<Any>(capacity = 256)
     private var ws: WebSocket? = null
@@ -518,6 +638,7 @@ class LinkSession(
     }
 
     private fun buildNoiseUrl(): String {
+        if (!noiseUrlOverride.isNullOrEmpty()) return noiseUrlOverride
         val encodedVm = URLEncoder.encode(vmId, "UTF-8").replace("+", "%20")
         val base = "wss://$noiseHost/v1/noise?vm_id=$encodedVm"
         return if (appId != null) {
@@ -537,48 +658,94 @@ class LinkSession(
 
     suspend fun run(stopSignal: CompletableDeferred<Unit>): LinkOutcome {
         if (!isOwned()) return LinkOutcome.CLOSED
-        val upgradeStatus = CompletableDeferred<Int>()
-        val req = Request.Builder()
-            .url(buildNoiseUrl())
-            .header("Authorization", "Bearer $vmAuthToken")
-            .header("User-Agent", MuseApi.userAgent())
-            .build()
-
-        val socket = MuseApi.httpClient.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                upgradeStatus.complete(101)
-            }
-
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                wsEvents.trySend(bytes.toByteArray())
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                wsEvents.close(IOException("Unexpected text WebSocket frame"))
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(code, null)
-                wsEvents.close()
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                wsEvents.close()
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val code = response?.code
-                if (!upgradeStatus.isCompleted) {
-                    if (code != null) upgradeStatus.complete(code) else upgradeStatus.completeExceptionally(t)
-                }
-                wsEvents.close(t)
-            }
-        })
-        ws = socket
+        var socket: WebSocket? = null
 
         try {
-            val httpCode = try {
-                withTimeout(20_000L) { upgradeStatus.await() }
+            val wsClient = httpClient.newBuilder()
+                .retryOnConnectionFailure(false)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .apply {
+                    interceptors().remove(MuseApi.SAFE_WS_RETRY_AFTER_INTERCEPTOR)
+                    addInterceptor(MuseApi.SAFE_WS_RETRY_AFTER_INTERCEPTOR)
+                }
+                .build()
+            var currentUrl = buildNoiseUrl()
+            var httpCode = 0
+            try {
+                withTimeout(handshakeTimeoutMs) {
+                    for (hop in 0..MuseApi.MAX_REDIRECTS) {
+                        if (!isOwned()) {
+                            httpCode = 0
+                            break
+                        }
+                        val attempt = CompletableDeferred<Pair<Int, String?>>()
+                        val req = Request.Builder()
+                            .url(currentUrl)
+                            .header("Authorization", "Bearer $vmAuthToken")
+                            .header("User-Agent", MuseApi.userAgent())
+                            .build()
+                        val candidate = wsClient.newWebSocket(req, object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                ws = webSocket
+                                attempt.complete(101 to null)
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                                if (ws === webSocket) wsEvents.trySend(bytes.toByteArray())
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, text: String) {
+                                if (ws === webSocket) wsEvents.close(IOException("Unexpected text WebSocket frame"))
+                            }
+
+                            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                                webSocket.close(code, null)
+                                if (ws === webSocket) wsEvents.close()
+                            }
+
+                            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                if (ws === webSocket) wsEvents.close()
+                            }
+
+                            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                val code = response?.code
+                                val location = response?.header("Location")
+                                if (!attempt.isCompleted) {
+                                    if (code != null) attempt.complete(code to location)
+                                    else attempt.completeExceptionally(t)
+                                }
+                                if (ws === webSocket) wsEvents.close(t)
+                            }
+                        })
+                        val (code, location) = try {
+                            attempt.await()
+                        } catch (e: Throwable) {
+                            candidate.cancel()
+                            throw e
+                        }
+                        if (code == 101) {
+                            socket = candidate
+                            httpCode = 101
+                            break
+                        }
+                        candidate.cancel()
+                        httpCode = code
+                        val nextUrl = if (code in intArrayOf(301, 302, 303, 307, 308) &&
+                            hop < MuseApi.MAX_REDIRECTS &&
+                            !location.isNullOrEmpty()
+                        ) {
+                            MuseApi.resolveSameOrigin(currentUrl, location)
+                        } else {
+                            null
+                        }
+                        if (nextUrl == null) break
+                        currentUrl = nextUrl
+                    }
+                }
+            } catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                return LinkOutcome.CLOSED
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -588,20 +755,26 @@ class LinkSession(
             if (httpCode == 403) return LinkOutcome.FORBIDDEN
             if (httpCode in intArrayOf(502, 503, 504)) return LinkOutcome.UNREACHABLE
             if (httpCode != 101) return LinkOutcome.CLOSED
+            val activeSocket = socket ?: return LinkOutcome.CLOSED
 
             // Noise XX 3-message handshake
             val initiator = NoiseXX.Initiator()
             initiator.initialize()
             val msg1 = initiator.writeMessage1()
-            if (!socket.send(msg1.toByteString())) return LinkOutcome.CLOSED
+            if (!activeSocket.send(msg1.toByteString())) return LinkOutcome.CLOSED
 
-            val msg2Obj = withTimeout(20_000L) { wsEvents.receive() }
+            val msg2Obj = try {
+                withTimeout(handshakeTimeoutMs) { wsEvents.receive() }
+            } catch (_: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                return LinkOutcome.CLOSED
+            }
             val msg2 = msg2Obj as? ByteArray ?: return LinkOutcome.CLOSED
             initiator.readMessage2(msg2)
             if (!isOwned()) return LinkOutcome.CLOSED
 
             val msg3 = initiator.writeMessage3()
-            if (!socket.send(msg3.toByteString())) return LinkOutcome.CLOSED
+            if (!activeSocket.send(msg3.toByteString())) return LinkOutcome.CLOSED
             val (sendC, recvC) = initiator.split()
             transport = NoiseTransport(sendC, recvC)
 
@@ -653,14 +826,18 @@ class LinkSession(
             streams.clear()
             for (b in bufferedRequests.values) b.done.completeExceptionally(err)
             bufferedRequests.clear()
-            try {
-                if (!socket.close(1000, null)) {
-                    socket.cancel()
-                }
-            } catch (_: Exception) {
+            val s = socket ?: ws
+            ws = null
+            if (s != null) {
                 try {
-                    socket.cancel()
+                    if (!s.close(1000, null)) {
+                        s.cancel()
+                    }
                 } catch (_: Exception) {
+                    try {
+                        s.cancel()
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -755,12 +932,12 @@ class LinkSession(
             if (msg.optString("id", "") == registerReqId && method.isEmpty()) {
                 val hasErr = msg.has("error") && !msg.isNull("error")
                 val okField = if (msg.has("ok")) msg.optBoolean("ok", false) else true
-                if (!hasErr && okField) {
+                if (!hasErr && okField && isReadyAndOpen) {
                     onRegistered(museName)
                     scope.launch {
                         val before = museName
                         fetchMuseName()
-                        if (museName != before && !museName.isNullOrBlank()) {
+                        if (isReadyAndOpen && museName != before && !museName.isNullOrBlank()) {
                             onRegistered(museName)
                         }
                     }

@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import concurrent.futures
 import glob
 import hashlib
+import json
 import os
 import platform
 import re
@@ -17,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK_REPO = ROOT / "downloads" / "muse-gadget-sdk"
+SDK_REPO = Path(os.environ.get("MUSE_SDK_DIR", ROOT / ".cache" / "muse-gadget-sdk")).resolve()
 WW_DIR = SDK_REPO / "esp32" / "components" / "muse_wakeword"
 LINUX_WW_DIR = SDK_REPO / "linux" / "wakeword"
 JNI_SRC = ROOT / "native" / "wakeword" / "muse_wakeword_jni.c"
@@ -129,11 +131,31 @@ def parse_cmake_list(cmake_text: str, var_name: str) -> list[str]:
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--commit", default=None, help="Override upstream SDK commit to build against")
+    args = ap.parse_args()
+
     if not WW_DIR.is_dir() or not LINUX_WW_DIR.is_dir():
         raise RuntimeError(
             f"muse-gadget-sdk not found at {SDK_REPO}. "
-            "Clone https://github.com/facebookincubator/muse-gadget-sdk.git into downloads/muse-gadget-sdk first."
+            "Run mise run verify-interop first."
         )
+
+    cfg = json.loads((ROOT / "upstream/muse-gadget-sdk.json").read_text(encoding="utf-8"))
+    expected = args.commit or os.environ.get("MUSE_SDK_COMMIT") or cfg["baselineCommit"]
+    head = subprocess.check_output(["git", "-C", str(SDK_REPO), "rev-parse", "HEAD"], text=True).strip()
+    if head != expected:
+        raise RuntimeError(
+            f"SDK is at {head}, expected {expected}. "
+            f"Run verify_interop.py --commit {expected} (or mise run verify-interop) first."
+        )
+    dirty = subprocess.check_output(
+        ["git", "-C", str(SDK_REPO), "status", "--porcelain"],
+        text=True,
+        encoding="utf-8",
+    ).strip()
+    if dirty:
+        raise RuntimeError(f"SDK working tree at {SDK_REPO} has uncommitted changes:\n{dirty}")
 
     ndk_bin = find_ndk_bin()
     exe_suffix = ".exe" if os.name == "nt" else ""
