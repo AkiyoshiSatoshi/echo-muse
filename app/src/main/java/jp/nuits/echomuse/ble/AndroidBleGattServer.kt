@@ -115,6 +115,7 @@ class AndroidBlePairingServer(
     private val store: GadgetStateStore,
     private val version: String = MuseApi.APP_VERSION,
     private val onStatusUpdate: (String) -> Unit,
+    private val onProvisionCommitted: () -> Unit = {},
     private val onPairedSuccess: (SavedPairing) -> Unit,
     private val onClosed: (String) -> Unit,
 ) : BleSetupTransport {
@@ -142,9 +143,21 @@ class AndroidBlePairingServer(
     private val stopped = AtomicBoolean(false)
     private val setupNet = AndroidSetupNetwork(context)
     private var controller: BleSetupController? = null
+    @Volatile
+    private var committedOwnerKey: String = ""
 
     private val timeoutRunnable = Runnable {
         stop("ペアリング受付時間（10分）が終了しました")
+    }
+
+    private val completeRunnable = Runnable {
+        dispatchDelayedBleCompletion(
+            alreadyStopped = stopped.get(),
+            expectedOwnerKey = committedOwnerKey,
+            store = store,
+            stopServer = ::stop,
+            onPairedSuccess = onPairedSuccess,
+        )
     }
 
     override fun mtu(): Int = negotiatedMtu
@@ -239,11 +252,9 @@ class AndroidBlePairingServer(
             onStatusLog = onStatusUpdate,
             provision = { creds, commit -> verifyAndSaveProvision(creds, commit, identity.setupNodeId, sdkToken) },
             onComplete = {
-                mainHandler.postDelayed({
-                    val saved = store.loadPairing()
-                    stop("ペアリングが完了しました")
-                    if (saved != null) onPairedSuccess(saved)
-                }, 1500L)
+                if (!stopped.get()) {
+                    mainHandler.postDelayed(completeRunnable, 1500L)
+                }
             },
         )
         controller = ctrl
@@ -405,17 +416,21 @@ class AndroidBlePairingServer(
             sdkTokenHint = GadgetStateStore.sdkTokenHint(sdkToken),
             nodeId = setupNodeId,
             preferredVmId = creds.preferredVmId,
+            pairingId = UUID.randomUUID().toString(),
         )
         val ok = commit {
             store.saveNewPairing(record)
+            committedOwnerKey = record.ownerKey()
             true
         }
         if (!ok) throw ProvisionFailedException("error_storage")
+        onProvisionCommitted()
     }
 
     fun stop(reason: String = "") {
         if (!stopped.compareAndSet(false, true)) return
         mainHandler.removeCallbacks(timeoutRunnable)
+        mainHandler.removeCallbacks(completeRunnable)
         setupNet.stop()
         try {
             advertiser?.stopAdvertising(advertiseCallback)
@@ -434,6 +449,27 @@ class AndroidBlePairingServer(
             } catch (_: Exception) {
             }
         }
-        if (reason.isNotEmpty()) onClosed(reason)
+        onClosed(reason)
+    }
+}
+
+internal fun dispatchDelayedBleCompletion(
+    alreadyStopped: Boolean,
+    expectedOwnerKey: String,
+    store: GadgetStateStore,
+    stopServer: (String) -> Unit,
+    onPairedSuccess: (SavedPairing) -> Unit,
+) {
+    if (alreadyStopped) return
+    val saved = if (expectedOwnerKey.isNotEmpty()) {
+        store.loadPairing()?.takeIf { it.ownerKey() == expectedOwnerKey }
+    } else {
+        null
+    }
+    if (saved != null) {
+        stopServer("ペアリングが完了しました")
+        onPairedSuccess(saved)
+    } else {
+        stopServer("")
     }
 }

@@ -1,0 +1,164 @@
+package jp.nuits.echomuse.protocol
+
+import jp.nuits.echomuse.rtc.*
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.cert.*
+import java.util.Base64
+
+private fun ByteArray.b64() = Base64.getEncoder().encodeToString(this)
+private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+private fun JSONObject.bytes(key: String) = Base64.getDecoder().decode(getString(key))
+private fun result(vararg fields: Pair<String, Any?>) = JSONObject(mapOf(*fields))
+private fun assembled(data: ByteArray?) = result("done" to (data != null), "data" to data?.b64())
+
+private fun vector(v: JSONObject): JSONObject {
+    val scalar = v.getString("device_private_scalar_hex").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val ecdh = PairingV5.computeP256Ecdh(PairingV5.keyPairFromScalar(scalar).private,
+        PairingV5.b64UrlDecode(v.getString("mobile_pub")))
+    val transcript = PairingV5.buildTranscript(
+        community = v.getBoolean("community"),
+        authEpoch = v.getInt("pairing_auth_epoch"),
+        policy = v.getString("pairing_policy"),
+        deviceId = v.getString("device_id"),
+        nodeId = v.getString("node_id"),
+        mac = v.getString("mac"),
+        firmwareVersion = v.getString("firmware_version"),
+        mobilePub = v.getString("mobile_pub"),
+        devicePub = v.getString("device_pub"),
+        mobileNonce = v.getString("mobile_nonce"),
+        deviceNonce = v.getString("device_nonce"),
+    )
+
+    val thash = MessageDigest.getInstance("SHA-256").digest(transcript.toByteArray(Charsets.UTF_8))
+
+    val derived = PairingV5.deriveSessionKeys(
+        ecdhSecret = ecdh,
+        mobileNonce = PairingV5.b64UrlDecode(v.getString("mobile_nonce")),
+        deviceNonce = PairingV5.b64UrlDecode(v.getString("device_nonce")),
+        transcriptHash = thash,
+    )
+    return result("transcript" to transcript, "mobile_tx_hex" to derived.mobileTxKey.hex(),
+        "mobile_rx_hex" to derived.mobileRxKey.hex(), "session_id" to PairingV5.b64UrlEncode(derived.sessionId))
+}
+
+private class Interop {
+    private lateinit var initiator: NoiseXX.Initiator
+    private lateinit var responder: NoiseXX.Responder
+    private lateinit var states: Pair<NoiseXX.CipherState, NoiseXX.CipherState>
+    private lateinit var pairing: PairingSession
+    private val frames = NoiseFraming.Decoder()
+    private val ble = BleFraming.ChunkAssembler()
+
+    fun call(request: JSONObject): Any {
+        val op = request.getString("op")
+        if (op == "distrusted_root") {
+            val der = request.bytes("payload")
+            val cert = CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
+            return try {
+                checkMuseChain(listOf(cert))
+                false
+            } catch (_: CertificateException) {
+                true
+            }
+        }
+        val p = request.getJSONObject("payload")
+        return when (op) {
+            "noise_init_start" -> {
+                initiator = NoiseXX.Initiator().apply { initialize() }
+                result("msg1" to initiator.writeMessage1().b64())
+            }
+            "noise_init_finish" -> {
+                val data = initiator.readMessage2(p.bytes("msg2"))
+                val msg = initiator.writeMessage3()
+                val hash = initiator.handshakeHash().hex()
+                states = initiator.split()
+                result("msg3" to msg.b64(), "payload" to data.b64(), "hash" to hash)
+            }
+            "noise_resp_start" -> {
+                responder = NoiseXX.Responder(p.bytes("payload")).apply { initialize() }
+                result("msg2" to responder.readMessage1AndWriteMessage2(p.bytes("msg1")).b64())
+            }
+            "noise_resp_finish" -> {
+                responder.readMessage3(p.bytes("msg3"))
+                val hash = responder.handshakeHash().hex()
+                states = responder.split()
+                result("hash" to hash)
+            }
+            "noise_resp_encrypt", "noise_init_encrypt" ->
+                result("ct" to states.first.encryptWithAd(p.bytes("ad"), p.bytes("pt")).b64())
+            "noise_resp_decrypt", "noise_init_decrypt" ->
+                result("pt" to states.second.decryptWithAd(p.bytes("ad"), p.bytes("ct")).b64())
+            "noise_frames_encode" -> result("frames" to NoiseFraming.encodeNoiseFrames(
+                p.bytes("data"), p.getLong("chunkId")).map { it.b64() })
+            "noise_frames_decode" -> assembled(frames.decode(p.bytes("frame")))
+            "envelope_encode_request" -> {
+                val req = ServiceFrameValue.Request("POST", "/api/gadget/chat",
+                    listOf(NoiseHeader("content-type", "application/json")), """{"hello":"世界"}""".toByteArray(), true)
+                val frame = NoiseEnvelope.encodeServiceFrame(ServiceFrame(7, req))
+                result("serviceRequest" to NoiseEnvelope.encodeServiceRequest(NoiseServiceType.GADGET, frame).b64())
+            }
+            "envelope_decode_response" -> {
+                val frame = NoiseEnvelope.decodeServiceFrame(NoiseEnvelope.decodeServiceResponse(p.bytes("serviceResponse")))
+                val r = frame.value as ServiceFrameValue.Response
+                result("streamId" to frame.streamId, "status" to r.status, "body" to r.body.b64(), "endBody" to r.endBody)
+            }
+            "ble_encode" -> result("packets" to BleFraming.encodeChunks(p.bytes("data"), p.getInt("mtu")).map { it.b64() })
+            "ble_feed" -> assembled(ble.feed(p.bytes("packet")))
+            "pairing_vector_check" -> vector(p)
+            "pairing_hello" -> {
+                pairing = PairingSession(p.getString("nodeId"), p.getString("deviceId"), p.getString("mac"),
+                    p.getString("firmware"), p.getString("sdkToken"))
+                pairing.handleHello(p.getJSONObject("hello"))
+            }
+            "pairing_client_finished" -> {
+                val gen = pairing.handleClientFinished(JSONObject(pairing.decrypt(p)))
+                result("confirmed" to pairing.encryptStatus("pairing_confirmed", gen))
+            }
+            "vm_select_check" -> {
+                val rows = p.getJSONArray("vms")
+                val vms = List(rows.length()) {
+                    val v = rows.getJSONObject(it)
+                    MuseVmEntry(v.optString("vm_url"), "", v.optString("vm_name"), v.optString("vm_id"), v.optBoolean("is_default"))
+                }
+                val vm = MuseApi.selectVm(vms, p.optString("preferred"))!!
+                result("vm_name" to vm.vmName, "session_id" to MuseApi.vmSessionId(vm).ifEmpty { JSONObject.NULL })
+            }
+            "rtc" -> {
+                val session = SrtpSession(p.bytes("key"))
+                val offer = RtcJoin.buildJoin("thread", "edge.example", 443, RtcJoin.ENDPOINT_TYPES.getValue("HATCH"), true)
+                val (packet, id) = RtcStun.bindingRequest("server:client", "password", 1234, 5678L)
+                result("rtp" to session.protectRtp(p.bytes("rtp")).b64(), "rtcp" to session.protectRtcp(p.bytes("rtcp")).b64(),
+                    "stun" to packet.b64(), "id" to id.b64(), "join" to offer.payload.b64(), "sid" to offer.clientSessionId,
+                    "transaction" to offer.transactionId, "key" to offer.srtpKey.b64())
+            }
+            "voice" -> {
+                val gate = ReplyGate()
+                val events = p.getJSONArray("events")
+                val words = mutableListOf<Int>()
+                val audio = mutableListOf<Int>()
+                val flushes = mutableListOf<List<Boolean>>()
+                for (i in 0 until events.length()) {
+                    val ev = events.getJSONObject(i)
+                    gate.onEvent(ev)
+                    audio.add(if (ev.optString("type", "") == "continuous_audio_video.delta") gate.audioVerdict(ev) else -1)
+                    words.add(gate.wordsVerdict())
+                    val (fp, fw) = gate.takeFlush()
+                    flushes.add(listOf(fp, fw))
+                }
+                result(
+                    "rate" to RealtimeVoiceCall.SAMPLE_RATE,
+                    "words" to words,
+                    "audio" to audio,
+                    "flushes" to flushes,
+                )
+            }
+            else -> error(op)
+        }
+    }
+}
+
+fun main() {
+    val cli = Interop()
+    System.`in`.bufferedReader().forEachLine { println(result("ok" to true, "data" to cli.call(JSONObject(it)))) }
+}

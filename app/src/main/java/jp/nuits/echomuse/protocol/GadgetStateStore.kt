@@ -103,7 +103,7 @@ data class SavedPairing(
     }
 }
 
-class GadgetStateStore(private val dir: File) {
+class GadgetStateStore(internal val dir: File) {
     private val lock = Any()
 
     init {
@@ -168,38 +168,74 @@ class GadgetStateStore(private val dir: File) {
         pairingFile.delete()
     }
 
+    fun unpairIfOwner(ownerKey: String): Boolean = synchronized(lock) {
+        val current = loadPairing() ?: return false
+        if (current.ownerKey() != ownerKey) return false
+        unpair()
+        true
+    }
+
     fun pairingMatchesOwner(ownerKey: String): Boolean = synchronized(lock) {
         val current = loadPairing() ?: return false
         current.ownerKey() == ownerKey
     }
 
-    /**
-     * Journals the SHA-256 of the refresh token before sending a refresh request.
-     * Returns true if an unfinished rotation for this exact refresh token was already recorded.
-     */
-    fun beginRotation(pairing: SavedPairing): Boolean = synchronized(lock) {
-        val hash = sha256Hex(pairing.refreshToken)
-        val prev = readJson(rotationFile)?.optString("refresh_sha256", "")
-        writeAtomic(rotationFile, JSONObject().put("refresh_sha256", hash).toString(2))
-        prev == hash
-    }
-
-    fun saveRotatedPairing(expectedBefore: SavedPairing, newAccess: String, newRefresh: String): SavedPairing? =
-        synchronized(lock) {
-            val current = loadPairing() ?: return null
-            if (current.refreshToken != expectedBefore.refreshToken) {
-                return null
+    // Serialize refreshes with RotationGate. Keep BLE pairing independent of network I/O.
+    internal fun rotate(
+        pairing: SavedPairing,
+        writeFile: (File, String) -> Unit = ::writeAtomic,
+        send: () -> TokenRefreshAnswer,
+    ): Pair<Boolean, Int?> {
+        val cutBefore = synchronized(lock) {
+            val current = loadPairing() ?: return false to null
+            if (current.ownerKey() != pairing.ownerKey()) return false to null
+            if (current.refreshToken != pairing.refreshToken) return true to 200
+            val hash = sha256Hex(pairing.refreshToken)
+            val pending = readJson(rotationFile)?.optString("refresh_sha256", "") == hash
+            if (!pending) {
+                try {
+                    writeFile(rotationFile, JSONObject().put("refresh_sha256", hash).toString(2))
+                } catch (_: Exception) {
+                    return false to null
+                }
             }
-            val updated = current.copy(
-                accessToken = newAccess,
-                refreshToken = newRefresh,
-                accessTokenSavedAt = System.currentTimeMillis() / 1000L,
-                pairingId = current.ownerKey(),
-            )
-            writeAtomic(pairingFile, updated.toJson().toString(2))
-            rotationFile.delete()
-            updated
+            pending
         }
+        val answer = send()
+        synchronized(lock) {
+            if (loadPairing() != pairing) return false to null
+            val cleanAccess = answer.accessToken?.trim().orEmpty()
+            val cleanRefresh = answer.refreshToken?.trim().orEmpty()
+            if (cleanAccess.isNotEmpty() && cleanRefresh.isNotEmpty()) {
+                val updated = pairing.copy(
+                    accessToken = cleanAccess,
+                    refreshToken = cleanRefresh,
+                    accessTokenSavedAt = System.currentTimeMillis() / 1000L,
+                    pairingId = pairing.ownerKey(),
+                )
+                try {
+                    writeFile(pairingFile, updated.toJson().toString(2))
+                } catch (_: Exception) {
+                    // The server already rotated the token; keep .rotation.json and hold retries.
+                    return false to MuseApi.NO_ANSWER
+                }
+                rotationFile.delete()
+                return true to 200
+            }
+            val effectiveStatus = if (answer.status != null && answer.status in 200..299) {
+                MuseApi.NO_ANSWER
+            } else {
+                answer.status
+            }
+            if (effectiveStatus == 401) {
+                // Never leave a refused refresh token available to the periodic jobs.
+                unpair()
+            } else if (!cutBefore && !MuseApi.mayHaveRotated(effectiveStatus)) {
+                rotationFile.delete()
+            }
+            return false to effectiveStatus
+        }
+    }
 
     private fun readJson(file: File): JSONObject? {
         if (!file.isFile) return null

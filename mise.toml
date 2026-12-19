@@ -1,0 +1,24 @@
+[tasks.setup-interop]
+description = "Sync Python interop verification environment with uv"
+env = { UV_LINK_MODE = "copy" }
+run = "uv sync --project tools/interop"
+
+[tasks.verify-interop]
+description = "Run Kotlin <-> official Python muse-gadget-sdk cross-language verification"
+depends = ["setup-interop"]
+run = "uv run --project tools/interop python tools/interop/verify_interop.py"
+
+[tasks."upstream:check"]
+description = "Fetch facebookincubator/muse-gadget-sdk and classify new commits against baseline"
+depends = ["setup-interop"]
+run = "uv run --project tools/interop python tools/interop/check_upstream.py"
+
+[tasks."upstream:diff"]
+description = "Show upstream git diff for non-excluded files since baseline"
+depends = ["setup-interop"]
+run = "uv run --project tools/interop python tools/interop/check_upstream.py --diff"
+
+[tasks."upstream:set-baseline"]
+description = "Update upstream/muse-gadget-sdk.json baselineCommit to a verified commit"
+depends = ["setup-interop"]
+run = "uv run --project tools/interop python tools/interop/check_upstream.py --set-baseline"

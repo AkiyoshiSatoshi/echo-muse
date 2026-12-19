@@ -801,6 +801,8 @@ object NoiseXX {
             }
         }
 
+        internal fun handshakeHash() = ss.handshakeHash()
+
         fun split(): Pair<CipherState, CipherState> {
             check(phase == 4) { "Wrong NoiseXX phase" }
             phase = 5
@@ -856,6 +858,8 @@ object NoiseXX {
             ss.decryptAndHash(msg3.copyOfRange(DH_KEY_LEN + AEAD_TAG_LEN, msg3.size))
             phase = 4
         }
+
+        internal fun handshakeHash() = ss.handshakeHash()
 
         fun split(): Pair<CipherState, CipherState> {
             check(phase == 4)

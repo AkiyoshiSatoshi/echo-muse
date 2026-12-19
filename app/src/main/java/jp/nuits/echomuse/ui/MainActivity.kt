@@ -1152,7 +1152,7 @@ class MainActivity : Activity() {
 
     private fun stillCacheKey(assets: AvatarAssets): String? {
         val file = assets.stillFile?.takeIf { it.isFile } ?: return null
-        return "${file.absolutePath}|${assets.revision}|${assets.stillVersion}|${file.lastModified()}|${file.length()}"
+        return "${assets.ownerKey}|${file.absolutePath}|${assets.revision}|${assets.stillVersion}|${file.lastModified()}|${file.length()}"
     }
 
     private fun ensureStillBitmapLoaded(assets: AvatarAssets) {

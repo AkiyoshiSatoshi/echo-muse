@@ -730,7 +730,7 @@ internal class RealtimeVideoCall(
                     } catch (e: Exception) {
                         Log.w(TAG, "end-call cleanup failed on call session: ${e.message}")
                     }
-                    if (!acknowledged) {
+                    if (!acknowledged && session.isOwned()) {
                         onRemoteCleanupFailed?.invoke(callId, bodyBytes)
                     }
                 }
