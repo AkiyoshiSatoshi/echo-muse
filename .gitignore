@@ -8,5 +8,7 @@ local.properties
 .idea/
 
 /.cache/
+/.playwright-cli/
+/.wrangler/
 /tools/interop/.venv/
 __pycache__/
