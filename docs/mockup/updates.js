@@ -3,14 +3,11 @@
 // id は記事URLの一部。半角英数字とハイフンで重複しない名前を付け、公開後は変更しない。
 // picture は index.html 内の SVG シンボル ID または画像パス。
 // kind は絞り込み、summary は一覧、body は本文のHTML、task は記事ごとの適用指示。
-const sdkUpdate = {
- date:'2026-12-20T06:57:50+09:00',
- commits:['c838e0e5b0713e920c6d81521ca56a35087da2af']
-};
 const updates = [
  {
- ...sdkUpdate,
  id:'pairing-switch',
+ date:'2026-12-20T06:57:50+09:00',
+ commits:['c838e0e5b0713e920c6d81521ca56a35087da2af'],
  picture:'#pairing',
  kind:'改善',
  title:'再ペアリングと再接続の安定性を改善',
@@ -25,21 +22,6 @@ const updates = [
 ・認証更新を直列化し、送信前の失敗と送信結果が不明な場合を区別してください。古い応答で新しい認証情報を上書きしないでください。
 ・VM 起動の共通の最小間隔と VM ごとの待ち時間を管理し、429・503 の Retry-After を考慮してください。
 ・並行実行、応答の欠落、長い待ち時間、再ペアリング後の待ち時間のリセットをテストしてください。`
- },
- {
- ...sdkUpdate,
- id:'sdk-compatibility',
- picture:'#interop',
- kind:'開発',
- title:'公式 Gadget SDK との互換性を自動でチェック',
- summary:'ペアリングや音声・映像通話の処理を公式 SDK と照合し、仕様変更の影響を調べられるようにしました。',
- body:`<p>Echo Muse の通信処理と Meta の公式 Python SDK に同じテストデータを渡し、結果の食い違いを調べられるようにしました。</p>
- <h2>手元の変更を確かめる</h2><p><code>mise run verify-interop</code> で、ペアリング、接続先の選択、通話データの形式、音声を再生するタイミングなどを照合します。</p>
- <h2>公式 SDK が更新されたら</h2><p><code>mise run upstream:check</code> で前回の検証から変わったファイルを調べ、Echo Muse のどの処理を見直すか判断できます。検証ツールは端末にインストールするアプリには含まれません。</p>`,
- task:`公式 Gadget SDK と手元の実装を比較する開発用テストを整備してください。
-・検証対象の SDK のコミットを固定し、ペアリング、VM 選択、音声・映像通話の処理を同じテストデータで照合してください。
-・公式 SDK の変更点と対応する実装箇所を確認できるようにしてください。検証コードは APK に含めないでください。
-・mise run verify-interop と mise run upstream:check を実行し、既存の検証基準は自動更新せず、差異を報告してください。`
  },
  {
  id:'vm-recovery',
