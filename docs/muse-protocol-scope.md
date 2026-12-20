@@ -10,7 +10,16 @@ synoa の基準更新は独立して行う。両製品で結果が異なる場�
 
 - 通信と認証は Noise XX、Protobuf、BLE、Pairing v5、VM 選択、API、Link を対象にする。
 - 音声、映像、アバター、RTC、ウェイクワードを追跡する。RTC は Python による SRTP と SRTCP の復号、STUN のバイト比較、JOIN の Thrift Compact フィールド検査を行う。音声は公式イベントごとの発話判定とサンプルレートを比較する。
-- チャット本文の抽出、端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。公開コマンドは `device.health`、`display.card`、`device.guide` に限定する。
+- チャット本文の抽出、汎用的な端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。`device.health`、`display.card`、`device.guide` と以下のコマンドを公開する。
+
+## 音量と画面の明るさ
+
+どちらも `percent` に 0〜100 の整数を指定する。
+
+- `audio.set_volume` はメディア音量を最も近い段階に丸め、変更後の音量を返す。0 は消音になる。
+- `display.set_brightness` は端末全体の明るさを手動設定に切り替える。0 は最低輝度を表す。夜間減光が有効な間は通話時を除いて減光表示が優先される。
+
+明るさを変更するには、LineageOS の「設定」→「アプリと通知」→「特別なアプリアクセス」→「システム設定の変更」で Echo Muse を許可する。
 
 ## 通信時の制約
 

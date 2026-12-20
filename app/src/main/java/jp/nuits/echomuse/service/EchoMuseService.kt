@@ -10,14 +10,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Surface
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -268,7 +271,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
 - Supports hands-free realtime voice conversations and live captions on screen.
 - Supports `device.health` to inspect uptime, memory, Wi-Fi and wake-word status.
-- Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen."""
+- Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
+- Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100)."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -1972,7 +1976,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             result
         }
 
-    private fun buildDeviceDescription(nodeId: String): DeviceDescription {
+    internal fun levelForPercent(percent: Int, max: Int): Int = (percent * max / 100.0).roundToInt()
+
+    internal fun buildDeviceDescription(nodeId: String): DeviceDescription {
+        fun percentCommand(description: String) = JSONObject()
+            .put("description", description)
+            .put("required", JSONObject().put("percent", JSONObject()
+                .put("type", "integer").put("description", "Absolute percentage from 0 to 100 inclusive.")))
+            .put("optional", JSONObject())
         val healthCmd = JSONObject()
             .put("description", "Report uptime, free memory, Wi-Fi state, and Hey Muse wake-word status on Echo Show 5.")
             .put("required", JSONObject())
@@ -1991,6 +2002,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             commands = mapOf(
                 "device.health" to healthCmd,
                 "display.card" to cardCmd,
+                "audio.set_volume" to percentCommand("Set media volume to the nearest supported step. Zero mutes playback."),
+                "display.set_brightness" to percentCommand("Set manual system brightness. Zero means minimum, not screen off. Night dim still overrides brightness outside calls."),
             ),
         )
     }
@@ -2002,6 +2015,41 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         onBeforeStateUpdateForTest: (() -> Unit)? = null,
     ): JSONObject {
         return when (name) {
+            "audio.set_volume", "display.set_brightness" -> {
+                fun errorResult(reason: String) = JSONObject().put("ok", false).put("error", reason)
+                val value = (params.opt("percent") as? Number)?.toDouble()
+                if (value == null || value !in 0.0..100.0 || value % 1.0 != 0.0) {
+                    return errorResult("percent must be an integer from 0 to 100")
+                }
+                if (ownerKey == null || store?.pairingMatchesOwner(ownerKey) != true) {
+                    return errorResult("unpaired")
+                }
+                val ctx = appContext ?: return errorResult("device unavailable")
+                val payload = JSONObject()
+                if (name == "audio.set_volume") {
+                    val audio = ctx.getSystemService(AudioManager::class.java)
+                        ?: return errorResult("audio unavailable")
+                    if (audio.isVolumeFixed) return errorResult("volume is fixed")
+                    val stream = AudioManager.STREAM_MUSIC
+                    val max = audio.getStreamMaxVolume(stream)
+                    audio.setStreamVolume(stream, levelForPercent(value.toInt(), max), 0)
+                    val actual = audio.getStreamVolume(stream)
+                    payload.put("percent", (actual * 100.0 / max).roundToInt())
+                        .put("level", actual).put("max_level", max)
+                } else {
+                    if (!Settings.System.canWrite(ctx)) {
+                        return errorResult("Allow Echo Muse to modify system settings in Android Settings")
+                    }
+                    val resolver = ctx.contentResolver
+                    val level = levelForPercent(value.toInt(), 255).coerceAtLeast(1)
+                    if (!Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, level) ||
+                        !Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                    ) return errorResult("could not set manual brightness")
+                    payload.put("percent", value.toInt()).put("level", level)
+                        .put("night_dim_enabled", _state.value.nightDimEnabled)
+                }
+                JSONObject().put("ok", true).put("payload", payload)
+            }
             "device.health" -> {
                 val rt = Runtime.getRuntime()
                 val s = _state.value
