@@ -608,7 +608,6 @@ class LinkSession(
     }
 
     internal val sessionSeq: Long = nextSessionSeq.incrementAndGet()
-    internal val nodeId get() = device.nodeId
     private val sendMutex = Mutex()
     private val wsEvents = Channel<Any>(capacity = 256)
     private var ws: WebSocket? = null
@@ -1046,12 +1045,10 @@ class LinkSession(
         path: String,
         headers: List<NoiseHeader> = emptyList(),
         service: NoiseServiceType = NoiseServiceType.DAEMON,
-        completeBody: ByteArray? = null,
     ): DuplexNoiseStream {
         var stream: DuplexNoiseStream? = null
         sendEncryptedFrames {
-            val enc = if (completeBody == null) transport.startStreamRequest(method, path, service, headers)
-                else transport.encryptHttpRequest(method, path, completeBody, service, headers)
+            val enc = transport.startStreamRequest(method, path, service, headers)
             val s = DuplexNoiseStream(this, enc.streamId, service)
             streams[enc.streamId] = s
             stream = s
