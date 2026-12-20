@@ -48,6 +48,7 @@ data class MuseVmEntry(
     val vmName: String,
     val vmId: String,
     val isDefault: Boolean,
+    val suspended: Boolean = false,
 )
 
 data class WakeVmAnswer(
@@ -268,6 +269,7 @@ object MuseApi {
                             vmName = entry.optString("vm_name", ""),
                             vmId = entry.optString("vm_id", ""),
                             isDefault = entry.optBoolean("default", false),
+                            suspended = entry.optString("vm_state") == "SUSPENDED",
                         )
                     )
                 }
@@ -594,7 +596,7 @@ class LinkSession(
     private val appId: String? = null,
     private val ownerGuard: () -> Boolean = { true },
     private val onRegistered: (museName: String?) -> Unit = {},
-    private val onCommand: (name: String, params: JSONObject) -> JSONObject = { _, _ ->
+    private val onCommand: suspend (name: String, params: JSONObject) -> JSONObject = { _, _ ->
         JSONObject().put("ok", false).put("error", "unsupported command")
     },
     private val httpClient: OkHttpClient = MuseApi.httpClient,
@@ -606,6 +608,7 @@ class LinkSession(
     }
 
     internal val sessionSeq: Long = nextSessionSeq.incrementAndGet()
+    internal val nodeId get() = device.nodeId
     private val sendMutex = Mutex()
     private val wsEvents = Channel<Any>(capacity = 256)
     private var ws: WebSocket? = null
@@ -1043,10 +1046,12 @@ class LinkSession(
         path: String,
         headers: List<NoiseHeader> = emptyList(),
         service: NoiseServiceType = NoiseServiceType.DAEMON,
+        completeBody: ByteArray? = null,
     ): DuplexNoiseStream {
         var stream: DuplexNoiseStream? = null
         sendEncryptedFrames {
-            val enc = transport.startStreamRequest(method, path, service, headers)
+            val enc = if (completeBody == null) transport.startStreamRequest(method, path, service, headers)
+                else transport.encryptHttpRequest(method, path, completeBody, service, headers)
             val s = DuplexNoiseStream(this, enc.streamId, service)
             streams[enc.streamId] = s
             stream = s

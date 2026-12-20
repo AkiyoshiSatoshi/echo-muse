@@ -10,14 +10,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Surface
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -36,12 +39,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import jp.nuits.echomuse.audio.playRecoverySpeech
 import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
@@ -61,6 +68,7 @@ import jp.nuits.echomuse.protocol.MuseApi
 import jp.nuits.echomuse.protocol.MuseVmEntry
 import jp.nuits.echomuse.protocol.NoiseHeader
 import jp.nuits.echomuse.protocol.RealtimeVoiceCall
+import jp.nuits.echomuse.protocol.RecoveryChat
 import jp.nuits.echomuse.protocol.SavedPairing
 import jp.nuits.echomuse.protocol.ServerHosts
 import jp.nuits.echomuse.protocol.VoiceCallEvent
@@ -111,6 +119,7 @@ data class EchoMuseUiState(
     val pairedUsername: String = "",
     val museName: String = "Muse",
     val linkConnected: Boolean = false,
+    val recovery: VmRecovery? = null,
     val linkStatusText: String = "未ペアリング",
     val pairingWindowOpen: Boolean = false,
     val pairingRemainingSec: Int = 0,
@@ -158,6 +167,7 @@ object EchoMuseRuntime {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + runtimeExceptionHandler)
     private val _state = MutableStateFlow(EchoMuseUiState())
     val state: StateFlow<EchoMuseUiState> = _state.asStateFlow()
+    internal val commandPermissions = CommandPermissions()
 
     private var appContext: Context? = null
     private var store: GadgetStateStore? = null
@@ -268,7 +278,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
 - Supports hands-free realtime voice conversations and live captions on screen.
 - Supports `device.health` to inspect uptime, memory, Wi-Fi and wake-word status.
-- Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen."""
+- Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
+- Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100).
+- Use `media.play`, `media.pause`, `media.next`, `media.previous`, and `media.now_playing` for the active Android media player. Use pause for stop requests. These commands cannot launch a player.
+- On permission_required, explain the requested access and ask the user to allow it and return to Echo Muse. On permission_pending, wait for the user. Do not repeat the command or claim success. The device retries once on return and displays the result locally."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -276,6 +289,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (appContext == null) {
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
+                scope.launch {
+                    state.map { it.recovery }.distinctUntilChanged().collectLatest { recovery ->
+                        if (recovery != null) handleRecovery(recovery)
+                    }
+                }
             }
         }
         refreshStateFromDisk()
@@ -375,6 +393,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pairedUsername = pairing?.username ?: "",
                 museName = effectiveName,
                 linkConnected = effectiveConnected,
+                recovery = if (sameOwner) prev.recovery else null,
                 avatarAssets = if (!sameOwner) {
                     effectiveCachedAvatar
                 } else if (prev.avatarAssets.ownerKey == ownerKey && prev.avatarAssets.hasAnyMedia) {
@@ -646,6 +665,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pairedOwnerKey = "",
                 pairedUsername = "",
                 linkConnected = false,
+                recovery = null,
                 linkStatusText = "未ペアリング",
                 museName = "Muse",
                 avatarAssets = AvatarAssets(),
@@ -659,6 +679,58 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     fun reconnectNow() {
         _state.update { it.copy(errorSeverity = ErrorSeverity.NONE, errorMessage = "") }
         restartLinkLoop()
+    }
+
+    fun dismissRecovery() {
+        _state.update { s ->
+            when (s.recovery?.phase) {
+                RecoveryPhase.SUSPENDED, RecoveryPhase.SENDING -> s
+                else -> s.copy(recovery = null)
+            }
+        }
+    }
+
+    fun requestPeriodicCheck() {
+        _state.update { s ->
+            if (s.linkConnected && s.recovery?.phase == RecoveryPhase.OFFER) {
+                s.copy(recovery = s.recovery.copy(phase = RecoveryPhase.SENDING))
+            } else s
+        }
+    }
+
+    private suspend fun handleRecovery(recovery: VmRecovery) {
+        if (recovery.phase == RecoveryPhase.SUSPENDED) return
+        val scheduling = recovery.phase == RecoveryPhase.SENDING
+        if (!scheduling && recovery.phase != RecoveryPhase.EXPLAINING) {
+            delay(if (recovery.phase == RecoveryPhase.OFFER) 60_000L else 15_000L)
+            _state.update { if (it.recovery == recovery) it.copy(recovery = null) else it }
+            return
+        }
+        val next = try {
+            val ready = state.first { it.effectiveStage == ScreenStage.STANDBY }
+            val link = activeControlLink.get()
+            if (link == null || !ready.linkConnected || ready.recovery != recovery ||
+                ready.pairedOwnerKey != link.ownerKey || !link.session.isReadyAndOpen
+            ) return
+            withTimeout(90_000L) {
+                if (scheduling) {
+                    RecoveryChat.post(link.session, recovery.chatId, approved = true)
+                    RecoveryPhase.SENT
+                } else {
+                    val audio = RecoveryChat.explanation(link.session, recovery.chatId)
+                    if (!link.session.isOwned() || _state.value.recovery != recovery) return@withTimeout null
+                    playRecoverySpeech(audio)
+                    RecoveryPhase.OFFER
+                }
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "VM recovery ${recovery.phase} failed: ${e.javaClass.simpleName}")
+            if (scheduling) RecoveryPhase.SEND_FAILED else RecoveryPhase.AUDIO_FAILED
+        }
+        _state.update { s ->
+            if (s.recovery != recovery) s else s.copy(recovery = next?.let { recovery.copy(phase = it) })
+        }
     }
 
     fun applyUiPreview(mode: String) {
@@ -710,6 +782,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun startVoiceCall() {
+        if (_state.value.recovery?.phase == RecoveryPhase.SUSPENDED) return
         val nowElapsed = SystemClock.elapsedRealtime()
         if (nowElapsed < _state.value.postHangupGuardUntilElapsedMs) {
             return
@@ -757,6 +830,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (isCallGenActive(callGen)) {
                 s.copy(
                     callPhase = CallPhase.CONNECTING,
+                    recovery = s.recovery?.takeIf { r -> r.phase == RecoveryPhase.SENDING },
                     hangupSeconds = 0,
                     transcriptText = "",
                     liveVideoActive = false,
@@ -1512,6 +1586,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (s.isPaired && s.linkConnected) {
                 s.copy(
                     linkConnected = false,
+                    recovery = null,
                     linkStatusText = "${s.museName} 再接続中...",
                 )
             } else {
@@ -1720,6 +1795,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     museName = name,
                     linkConnected = true,
                     linkStatusText = "$name 接続済み",
+                    recovery = prev.recoveryOnRegistration(ownerKey, vmId),
                     avatarAssets = if (!sameOwner) {
                         diskAvatar
                     } else if (prev.avatarAssets.ownerKey == ownerKey && prev.avatarAssets.hasAnyMedia) {
@@ -1812,6 +1888,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     continue
                 }
 
+                _state.update { it.observeVm(ownerKey, vmId, chosen.suspended) }
                 val stopDef = CompletableDeferred<Unit>()
                 linkStopDeferred = stopDef
                 val noiseHost = ServerHosts.noiseHost(pairing.noiseHost)
@@ -1840,7 +1917,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         if (!st.pairingMatchesOwner(ownerKey)) {
                             JSONObject().put("ok", false).put("error", "unpaired")
                         } else {
-                            executeDeviceCommand(cmdName, params, ownerKey)
+                            dispatchDeviceCommand(cmdName, params, ownerKey)
                         }
                     },
                 )
@@ -1909,6 +1986,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (hasLiveControlSession(ownerKey)) s
             else s.copy(
                 linkConnected = false,
+                recovery = s.recovery?.takeIf { it.phase == RecoveryPhase.SUSPENDED },
                 linkStatusText = if (s.isPaired) "${s.museName} 再接続中..." else "未ペアリング",
             )
         }
@@ -1972,7 +2050,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             result
         }
 
-    private fun buildDeviceDescription(nodeId: String): DeviceDescription {
+    internal fun levelForPercent(percent: Int, max: Int): Int = (percent * max / 100.0).roundToInt()
+
+    internal fun buildDeviceDescription(nodeId: String): DeviceDescription {
+        fun percentCommand(description: String) = JSONObject()
+            .put("description", description)
+            .put("required", JSONObject().put("percent", JSONObject()
+                .put("type", "integer").put("description", "Absolute percentage from 0 to 100 inclusive.")))
+            .put("optional", JSONObject())
         val healthCmd = JSONObject()
             .put("description", "Report uptime, free memory, Wi-Fi state, and Hey Muse wake-word status on Echo Show 5.")
             .put("required", JSONObject())
@@ -1991,8 +2076,28 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             commands = mapOf(
                 "device.health" to healthCmd,
                 "display.card" to cardCmd,
-            ),
+                "audio.set_volume" to percentCommand("Set media volume to the nearest supported step. Zero mutes playback."),
+                "display.set_brightness" to percentCommand("Set manual system brightness. Zero means minimum, not screen off. Night dim still overrides brightness outside calls."),
+            ) + MediaControls.descriptions.mapValues { (_, description) ->
+                JSONObject().put("description", description)
+                    .put("required", JSONObject()).put("optional", JSONObject())
+            },
         )
+    }
+
+    internal suspend fun dispatchDeviceCommand(name: String, params: JSONObject, ownerKey: String): JSONObject {
+        if (commandPermissions.isPending(name, ownerKey, SystemClock.elapsedRealtime())) {
+            return CommandPermissions.pendingError()
+        }
+        val result = executeDeviceCommand(name, params, ownerKey)
+        if (result.optString("error") != CommandPermissions.REQUIRED) return result
+        return withContext(Dispatchers.Main.immediate) {
+            if (store?.pairingMatchesOwner(ownerKey) != true) {
+                JSONObject().put("ok", false).put("error", "unpaired")
+            } else {
+                commandPermissions.request(name, params, ownerKey, SystemClock.elapsedRealtime())
+            }
+        }
     }
 
     internal fun executeDeviceCommand(
@@ -2002,6 +2107,49 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         onBeforeStateUpdateForTest: (() -> Unit)? = null,
     ): JSONObject {
         return when (name) {
+            in MediaControls.descriptions -> {
+                if (ownerKey == null || store?.pairingMatchesOwner(ownerKey) != true) {
+                    return JSONObject().put("ok", false).put("error", "unpaired")
+                }
+                val ctx = appContext ?: return JSONObject().put("ok", false).put("error", "device unavailable")
+                if (!MediaControls.hasAccess(ctx)) return CommandPermissions.missingAccess()
+                MediaControls.execute(ctx, name)
+            }
+            "audio.set_volume", "display.set_brightness" -> {
+                fun errorResult(reason: String) = JSONObject().put("ok", false).put("error", reason)
+                val value = (params.opt("percent") as? Number)?.toDouble()
+                if (value == null || value !in 0.0..100.0 || value % 1.0 != 0.0) {
+                    return errorResult("percent must be an integer from 0 to 100")
+                }
+                if (ownerKey == null || store?.pairingMatchesOwner(ownerKey) != true) {
+                    return errorResult("unpaired")
+                }
+                val ctx = appContext ?: return errorResult("device unavailable")
+                val payload = JSONObject()
+                if (name == "audio.set_volume") {
+                    val audio = ctx.getSystemService(AudioManager::class.java)
+                        ?: return errorResult("audio unavailable")
+                    if (audio.isVolumeFixed) return errorResult("volume is fixed")
+                    val stream = AudioManager.STREAM_MUSIC
+                    val max = audio.getStreamMaxVolume(stream)
+                    audio.setStreamVolume(stream, levelForPercent(value.toInt(), max), 0)
+                    val actual = audio.getStreamVolume(stream)
+                    payload.put("percent", (actual * 100.0 / max).roundToInt())
+                        .put("level", actual).put("max_level", max)
+                } else {
+                    if (!Settings.System.canWrite(ctx)) {
+                        return CommandPermissions.missingAccess()
+                    }
+                    val resolver = ctx.contentResolver
+                    val level = levelForPercent(value.toInt(), 255).coerceAtLeast(1)
+                    if (!Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, level) ||
+                        !Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                    ) return errorResult("could not set manual brightness")
+                    payload.put("percent", value.toInt()).put("level", level)
+                        .put("night_dim_enabled", _state.value.nightDimEnabled)
+                }
+                JSONObject().put("ok", true).put("payload", payload)
+            }
             "device.health" -> {
                 val rt = Runtime.getRuntime()
                 val s = _state.value
@@ -2124,6 +2272,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         val shouldDetect = !callActive &&
                             !inCooldown &&
                             curState.wakeWordEnabled &&
+                            curState.recovery?.phase != RecoveryPhase.SUSPENDED &&
+                            curState.recovery?.phase != RecoveryPhase.EXPLAINING &&
                             curState.isPaired &&
                             curState.effectiveStage == ScreenStage.STANDBY &&
                             !hwMuted
