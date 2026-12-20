@@ -44,13 +44,19 @@ Echo Muse はコマンドを実行するたびに Android の許可状態を確�
 
 - [デバイス記述の仕様](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/protocols/DEVICE.md#L138-L150) では、コマンド単位の説明を登録し、複数の操作に共通する使い方を `device.guide` に記載できる。Android の許可状態は端末で判定する。
 - [Linux 版のコマンド処理](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L921-L982) は要求 ID に対応する結果を返す。[承認を扱う公式例](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/examples/command_guard/README.md#L157-L168) では、実行中のコマンドをユーザーの承認待ちにして再開する手順が定義されていない。そこで通信上の要求は設定画面を開いた時点で完了させ、復帰後の操作を端末側で管理する。2分という期限は Echo Muse が独自に設定している。
-- [send_chat](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L427-L451) は端末からユーザーメッセージとして新しい会話ターンを開始する。`output_modality="voice"` を指定すれば [stream_tts](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L722-L735) で返信音声を取得できる。進行中のリアルタイム通話に許可結果を挿入して発話を指示する公開手段は確認できなかった。Echo Muse ではこれらのチャット送信・読み上げ処理を実装していない。
+- [send_chat](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L427-L451) は端末からユーザーメッセージとして新しい会話ターンを開始する。`output_modality="voice"` を指定すれば [stream_tts](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L722-L735) で返信音声を取得できる。進行中のリアルタイム通話に許可結果を挿入して発話を指示する公開手段は確認できなかった。権限の案内にはチャット送信を使わない。
 
 ### 実機での確認範囲
 
 Echo Show 5 第2世代（LineageOS 18.1、Android 11）で、検証用の Android Instrumentation からコマンド処理を呼び出した。明るさ変更と曲送りのそれぞれで、対象の設定画面への遷移、重複要求の抑止、許可後の実行、未許可で戻った場合の取り消し、結果表示を確認した。別の画面からもう一度戻っても曲送りは再実行されなかった。
 
 検証時の許可状態は ADB のシェルコマンドで切り替え、曲送りには無音のテスト用 MediaSession を使用した。実際の音声での依頼、Muse の発話、個別の音楽アプリとの組み合わせは未検証。
+
+## VM 休止からの復旧案内
+
+- 接続対象の VM が `vm_state=SUSPENDED` を返したときに限り、[muse.ai](https://muse.ai/) へのログインを案内する。タイムアウトや HTTP 502 だけでは休止と判定しない。Web へのアクセスによる復帰は保証されていない。
+- 同じペアリング、同じ VM で制御接続の登録が成功すると、休止1回につき1度、専用の `session_id` で `/chat/stream` に説明を依頼する。`/chat/subscribe` で返信を識別し、`/api/voice/tts-stream` の MP3 を端末で再生する。プロセス終了やペアリング解除で休止の記録は消える。
+- 最初のメッセージではタスクの作成や変更を禁止し、5分間隔の定期確認の効果が保証されないこと、利用枠の消費、解除が必要なことの説明を求める。再生後に利用者が「定期確認を依頼」を押したときだけ、同じチャットに設定を依頼する。重複作成や追加料金を避けるよう指示する。送信の受理はタスクの作成完了を意味しない。
 
 ## 通信時の制約
 

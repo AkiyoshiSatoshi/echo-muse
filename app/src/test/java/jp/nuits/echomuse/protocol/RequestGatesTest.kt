@@ -816,6 +816,32 @@ class RequestGatesTest {
             val wsUrl = "ws://127.0.0.1:${server.localPort}/v1/noise?vm_id=vm-1"
             val desc = DeviceDescription("gadget-112233", "Test", "0.1.0", guide = "guide")
 
+            // Exercise the recovery chat on the loopback VM. Never send a real task request.
+            val recoveryPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
+            responderHandler.set { path ->
+                if (path.isNotEmpty()) recoveryPaths.add(path)
+                when (path) {
+                    "/chat/stream" -> 200 to """{"result":{"message_id":"user1"}}""".toByteArray()
+                    "/chat/subscribe" -> 200 to ("""{"type":"event","event":"message.assistant","payload":{"session_id":"side","id":"reply1","reply_to_message_id":"user1"}}""" + "\n").toByteArray()
+                    "/api/voice/tts-stream?message_id=reply1" -> 200 to byteArrayOf(1, 2, 3)
+                    else -> 404 to ByteArray(0)
+                }
+            }
+            val recoveryStop = CompletableDeferred<Unit>()
+            val recoverySession = LinkSession("127.0.0.1", "vm-1", "test", desc, registerDevice = false,
+                httpClient = client, noiseUrlOverride = wsUrl)
+            val recoveryJob = launch { recoverySession.run(recoveryStop) }
+            try {
+                recoverySession.waitTransportReady(5_000L)
+                val audio = withTimeout(5_000L) { RecoveryChat.explanation(recoverySession, "side") }
+                assertArrayEquals(byteArrayOf(1, 2, 3), audio)
+                assertEquals(listOf("/chat/stream", "/chat/subscribe", "/api/voice/tts-stream?message_id=reply1"),
+                    recoveryPaths.toList())
+            } finally {
+                recoveryStop.complete(Unit)
+                recoveryJob.join()
+            }
+
             suspend fun syncWithMockSession(store: GadgetStateStore, ownerKey: String, onUpdate: (AvatarAssets) -> Unit = {}): AvatarAssets {
                 val stop = CompletableDeferred<Unit>()
                 val sess = LinkSession(

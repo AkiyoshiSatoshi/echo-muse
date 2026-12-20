@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -46,6 +47,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import jp.nuits.echomuse.audio.playRecoverySpeech
 import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
@@ -65,6 +68,7 @@ import jp.nuits.echomuse.protocol.MuseApi
 import jp.nuits.echomuse.protocol.MuseVmEntry
 import jp.nuits.echomuse.protocol.NoiseHeader
 import jp.nuits.echomuse.protocol.RealtimeVoiceCall
+import jp.nuits.echomuse.protocol.RecoveryChat
 import jp.nuits.echomuse.protocol.SavedPairing
 import jp.nuits.echomuse.protocol.ServerHosts
 import jp.nuits.echomuse.protocol.VoiceCallEvent
@@ -115,6 +119,7 @@ data class EchoMuseUiState(
     val pairedUsername: String = "",
     val museName: String = "Muse",
     val linkConnected: Boolean = false,
+    val recovery: VmRecovery? = null,
     val linkStatusText: String = "未ペアリング",
     val pairingWindowOpen: Boolean = false,
     val pairingRemainingSec: Int = 0,
@@ -284,6 +289,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (appContext == null) {
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
+                scope.launch {
+                    state.map { it.recovery }.distinctUntilChanged().collectLatest { recovery ->
+                        if (recovery != null) handleRecovery(recovery)
+                    }
+                }
             }
         }
         refreshStateFromDisk()
@@ -383,6 +393,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pairedUsername = pairing?.username ?: "",
                 museName = effectiveName,
                 linkConnected = effectiveConnected,
+                recovery = if (sameOwner) prev.recovery else null,
                 avatarAssets = if (!sameOwner) {
                     effectiveCachedAvatar
                 } else if (prev.avatarAssets.ownerKey == ownerKey && prev.avatarAssets.hasAnyMedia) {
@@ -654,6 +665,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pairedOwnerKey = "",
                 pairedUsername = "",
                 linkConnected = false,
+                recovery = null,
                 linkStatusText = "未ペアリング",
                 museName = "Muse",
                 avatarAssets = AvatarAssets(),
@@ -667,6 +679,58 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     fun reconnectNow() {
         _state.update { it.copy(errorSeverity = ErrorSeverity.NONE, errorMessage = "") }
         restartLinkLoop()
+    }
+
+    fun dismissRecovery() {
+        _state.update { s ->
+            when (s.recovery?.phase) {
+                RecoveryPhase.SUSPENDED, RecoveryPhase.SENDING -> s
+                else -> s.copy(recovery = null)
+            }
+        }
+    }
+
+    fun requestPeriodicCheck() {
+        _state.update { s ->
+            if (s.linkConnected && s.recovery?.phase == RecoveryPhase.OFFER) {
+                s.copy(recovery = s.recovery.copy(phase = RecoveryPhase.SENDING))
+            } else s
+        }
+    }
+
+    private suspend fun handleRecovery(recovery: VmRecovery) {
+        if (recovery.phase == RecoveryPhase.SUSPENDED) return
+        val scheduling = recovery.phase == RecoveryPhase.SENDING
+        if (!scheduling && recovery.phase != RecoveryPhase.EXPLAINING) {
+            delay(if (recovery.phase == RecoveryPhase.OFFER) 60_000L else 15_000L)
+            _state.update { if (it.recovery == recovery) it.copy(recovery = null) else it }
+            return
+        }
+        val next = try {
+            val ready = state.first { it.effectiveStage == ScreenStage.STANDBY }
+            val link = activeControlLink.get()
+            if (link == null || !ready.linkConnected || ready.recovery != recovery ||
+                ready.pairedOwnerKey != link.ownerKey || !link.session.isReadyAndOpen
+            ) return
+            withTimeout(90_000L) {
+                if (scheduling) {
+                    RecoveryChat.post(link.session, recovery.chatId, approved = true)
+                    RecoveryPhase.SENT
+                } else {
+                    val audio = RecoveryChat.explanation(link.session, recovery.chatId)
+                    if (!link.session.isOwned() || _state.value.recovery != recovery) return@withTimeout null
+                    playRecoverySpeech(audio)
+                    RecoveryPhase.OFFER
+                }
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "VM recovery ${recovery.phase} failed: ${e.javaClass.simpleName}")
+            if (scheduling) RecoveryPhase.SEND_FAILED else RecoveryPhase.AUDIO_FAILED
+        }
+        _state.update { s ->
+            if (s.recovery != recovery) s else s.copy(recovery = next?.let { recovery.copy(phase = it) })
+        }
     }
 
     fun applyUiPreview(mode: String) {
@@ -718,6 +782,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun startVoiceCall() {
+        if (_state.value.recovery?.phase == RecoveryPhase.SUSPENDED) return
         val nowElapsed = SystemClock.elapsedRealtime()
         if (nowElapsed < _state.value.postHangupGuardUntilElapsedMs) {
             return
@@ -765,6 +830,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (isCallGenActive(callGen)) {
                 s.copy(
                     callPhase = CallPhase.CONNECTING,
+                    recovery = s.recovery?.takeIf { r -> r.phase == RecoveryPhase.SENDING },
                     hangupSeconds = 0,
                     transcriptText = "",
                     liveVideoActive = false,
@@ -1520,6 +1586,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (s.isPaired && s.linkConnected) {
                 s.copy(
                     linkConnected = false,
+                    recovery = null,
                     linkStatusText = "${s.museName} 再接続中...",
                 )
             } else {
@@ -1728,6 +1795,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     museName = name,
                     linkConnected = true,
                     linkStatusText = "$name 接続済み",
+                    recovery = prev.recoveryOnRegistration(ownerKey, vmId),
                     avatarAssets = if (!sameOwner) {
                         diskAvatar
                     } else if (prev.avatarAssets.ownerKey == ownerKey && prev.avatarAssets.hasAnyMedia) {
@@ -1820,6 +1888,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     continue
                 }
 
+                _state.update { it.observeVm(ownerKey, vmId, chosen.suspended) }
                 val stopDef = CompletableDeferred<Unit>()
                 linkStopDeferred = stopDef
                 val noiseHost = ServerHosts.noiseHost(pairing.noiseHost)
@@ -1917,6 +1986,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (hasLiveControlSession(ownerKey)) s
             else s.copy(
                 linkConnected = false,
+                recovery = s.recovery?.takeIf { it.phase == RecoveryPhase.SUSPENDED },
                 linkStatusText = if (s.isPaired) "${s.museName} 再接続中..." else "未ペアリング",
             )
         }
@@ -2202,6 +2272,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         val shouldDetect = !callActive &&
                             !inCooldown &&
                             curState.wakeWordEnabled &&
+                            curState.recovery?.phase != RecoveryPhase.SUSPENDED &&
+                            curState.recovery?.phase != RecoveryPhase.EXPLAINING &&
                             curState.isPaired &&
                             curState.effectiveStage == ScreenStage.STANDBY &&
                             !hwMuted
