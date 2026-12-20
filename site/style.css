@@ -174,8 +174,8 @@ h2{font-size:21px}.sectionhead{padding-bottom:15px;gap:10px}.filters button{font
  .devices tbody th{font-size:16px}
  .devices tbody td:nth-child(2){text-align:right}
  .devices tbody td:nth-child(n+3){grid-column:1/-1;display:flex;gap:12px;align-items:center;justify-content:space-between;text-align:right}
- .device-list [aria-labelledby="lineage"] td:last-child:before{content:"Echo Muse"}
- .device-list [aria-labelledby="jailbreak"] td:last-child:before{content:"Android 要件"}
+ .device-list [aria-labelledby="lineage"] td:last-child:before{content:"確認状況"}
+ .device-list [aria-labelledby="jailbreak"] td:last-child:before{content:"動作条件"}
  .device-list{margin-bottom:32px}
  .devices .device-list td:last-child{font-size:13px}
  .devices .notice{margin-bottom:24px}

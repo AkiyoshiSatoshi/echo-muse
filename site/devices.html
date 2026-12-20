@@ -1,31 +1,30 @@
 <main class="wrap subpage devices">
 <time class="updated" datetime="2026-12-21">2026年12月21日 調査</time>
-<h1>デバイス一覧</h1>
-<p>Echo Muse は <strong>LineageOS 18.1 を導入した Echo Show 5（第2世代）</strong>で実機確認しています。</p>
-<a class="textlink device-jump" href="#jailbreak">Fire OS での利用条件を見る ↓</a>
+<h1>使える機種</h1>
+<p>Echo 本体のシステムを Android ベースの OS（LineageOS 18.1）に入れ替えて使います。現在は <strong>Echo Show 5（第2世代）</strong>で動作確認済みです。</p>
+<a class="textlink device-jump" href="#jailbreak">標準 OS のまま使える可能性を見る ↓</a>
 <aside class="notice"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3ZM12 9v4m0 4v.1"/></svg>
-<p><strong>ジェイルブレイクや OS の導入に成功すること、Echo Muse が動作することは保証できません。</strong><br>同じ型番でもファームウェアなどで結果が変わります。作業によってデータが消えたり、端末が起動しなくなったりするおそれがあります。</p></aside>
+<p><strong>本体の制限解除や OS の入れ替えが成功すること、Echo Muse が動くことは保証できません。</strong><br>同じ機種でも本体の更新状況によって結果が変わり、作業中にデータが消えたり起動しなくなったりするおそれがあります。</p></aside>
 <section class="device-list" aria-labelledby="lineage">
-<h2 id="lineage">LineageOS 18.1 の対象機種</h2>
-<p><a class="textlink" href="https://github.com/amazon-oss/local_manifests/blob/lineage-18.1/README.md">amazon-oss の README ↗</a> に掲載されている機種です。Echo Muse の検証状況を併記しています。</p>
+<h2 id="lineage">OS を入れ替えられる機種</h2>
+<p>有志のプロジェクト（<a class="textlink" href="https://github.com/amazon-oss/local_manifests/blob/lineage-18.1/README.md">amazon-oss ↗</a>）が LineageOS 18.1 の対象に挙げている機種です。開発名は AI や資料で調べるときに使います。</p>
 <table aria-labelledby="lineage">
-<thead><tr><th scope="col">機種・世代</th><th scope="col">コードネーム</th><th scope="col">Echo Muse</th></tr></thead>
+<thead><tr><th scope="col">機種・世代</th><th scope="col">開発名</th><th scope="col">確認状況</th></tr></thead>
 <tbody>
-<tr><th scope="row">Echo Spot<small>第1世代 · 2017年</small></th><td>rook</td><td>未検証</td></tr>
-<tr><th scope="row">Echo Show 5<small>第2世代 · 2021年</small></th><td>cronos</td><td><span class="verified"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6" stroke-width="2.5"/></svg>実機確認済み</span></td></tr>
-<tr><th scope="row">Echo Show 5<small>第1世代 · 2019年</small></th><td>checkers</td><td>未検証</td></tr>
-<tr><th scope="row">Echo Show 8<small>第1世代 · 2019年</small></th><td>crown</td><td>未検証</td></tr>
-<tr><th scope="row">Fire HD 8 / HD 8 Plus<small>第10世代 · 2020年</small></th><td>onyx</td><td>未検証</td></tr>
-<tr><th scope="row">Fire 7<small>第12世代 · 2022年</small></th><td>quartz</td><td>未検証</td></tr>
+<tr><th scope="row">Echo Spot<small>第1世代 · 2017年</small></th><td>rook</td><td>未確認</td></tr>
+<tr><th scope="row">Echo Show 5<small>第2世代 · 2021年</small></th><td>cronos</td><td><span class="verified"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6" stroke-width="2.5"/></svg>動作確認済み</span></td></tr>
+<tr><th scope="row">Echo Show 5<small>第1世代 · 2019年</small></th><td>checkers</td><td>未確認</td></tr>
+<tr><th scope="row">Echo Show 8<small>第1世代 · 2019年</small></th><td>crown</td><td>未確認</td></tr>
+<tr><th scope="row">Fire HD 8 / HD 8 Plus<small>第10世代 · 2020年</small></th><td>onyx</td><td>未確認</td></tr>
+<tr><th scope="row">Fire 7<small>第12世代 · 2022年</small></th><td>quartz</td><td>未確認</td></tr>
 </tbody>
 </table>
 </section>
 <section class="device-list" aria-labelledby="jailbreak">
-<h2 id="jailbreak">ジェイルブレイクの報告がある端末</h2>
-<p>画面付き Echo と上記の Fire タブレットのうち、ブートローダーのロック解除や root 化の報告がある機種です。<br>条件が合えば Fire OS のまま Echo Muse を使える可能性があります。<strong>Fire OS での動作は全機種で未検証です。</strong></p>
-<p>現行版には Android 11（API 30）以上が必要です。ジェイルブレイクしても Android のバージョンは変わりません。</p>
+<h2 id="jailbreak">標準 OS のまま使える可能性</h2>
+<p>標準の Fire OS で制限解除（ジェイルブレイク）の報告がある機種です。ただし現行版には Android 11 以上が必要で、制限解除しても Android のバージョンは上がりません。<strong>Fire OS での動作はすべて未確認です。</strong></p>
 <table aria-labelledby="jailbreak">
-<thead><tr><th scope="col">機種・世代</th><th scope="col">標準 OS</th><th scope="col">Android のバージョン要件</th></tr></thead>
+<thead><tr><th scope="col">機種・世代</th><th scope="col">標準 OS</th><th scope="col">動作条件（Android 11 以上）</th></tr></thead>
 <tbody>
 <tr><th scope="row">Echo Spot<small>第1世代 · 2017年 · VN94DQ</small></th><td>Fire OS 5</td><td>対象外</td></tr>
 <tr><th scope="row">Echo Show 5<small>第2世代 · 2021年 · C76N8S</small></th><td>Fire OS 6</td><td>対象外</td></tr>
@@ -33,14 +32,14 @@
 <tr><th scope="row">Echo Show 8<small>第1世代 · 2019年 · C7H6N3</small></th><td>Fire OS 6</td><td>対象外</td></tr>
 <tr><th scope="row">Echo Show 8<small>第2世代 · 2021年 · A8H3N2</small></th><td>Fire OS 7</td><td>対象外</td></tr>
 <tr><th scope="row">Fire HD 8 / HD 8 Plus<small>第10世代 · 2020年</small></th><td>Fire OS 7</td><td>対象外</td></tr>
-<tr><th scope="row">Fire 7<small>第12世代 · 2022年</small></th><td>Fire OS 8</td><td>要件を満たす（Android 11）</td></tr>
+<tr><th scope="row">Fire 7<small>第12世代 · 2022年</small></th><td>Fire OS 8</td><td>条件を満たす（Android 11）</td></tr>
 </tbody>
 </table>
-<p class="requirement">Fire タブレットでは、ジェイルブレイクせずに<a class="textlink" href="https://developer.amazon.com/docs/fire-tablets/ft-test-app-on-emulator-or-tablet">開発中のアプリを試す方法 ↗</a>もあります。</p>
+<p class="requirement">Fire タブレットは、制限を解除せずに<a class="textlink" href="https://developer.amazon.com/docs/fire-tablets/ft-test-app-on-emulator-or-tablet">テスト用アプリを入れる公式手順 ↗</a>もあります。</p>
 </section>
-<section class="sources"><h2>確認に使った資料</h2>
+<section class="sources"><h2>参考資料</h2>
 <ul>
-<li><a href="https://github.com/nuitsjp/echo-muse/blob/main/app/build.gradle.kts">Echo Muse の動作要件 ↗</a></li>
+<li><a href="https://github.com/nuitsjp/echo-muse/blob/main/app/build.gradle.kts">Echo Muse の動作条件 ↗</a></li>
 <li><a href="https://github.com/Gamer92000/echo-dot-assist/blob/main/devices/MODELS.md">Echo の世代と型番 ↗</a></li>
 <li><a href="https://github.com/ha-homelab/ha-echo-dot/blob/main/docs/hardware-compatibility.md">Echo の機種別報告 ↗</a></li>
 <li><a href="https://github.com/Gamer92000/echo-dot-assist/blob/main/devices/athena/README.md">Echo Show 8 第2世代の報告 ↗</a></li>
