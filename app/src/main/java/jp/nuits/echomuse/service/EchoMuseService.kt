@@ -272,7 +272,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports hands-free realtime voice conversations and live captions on screen.
 - Supports `device.health` to inspect uptime, memory, Wi-Fi and wake-word status.
 - Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
-- Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100)."""
+- Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100).
+- Use `media.play`, `media.pause`, `media.next`, `media.previous`, and `media.now_playing` for the active Android media player. Use pause for stop requests. These commands cannot launch a player."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -2004,7 +2005,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 "display.card" to cardCmd,
                 "audio.set_volume" to percentCommand("Set media volume to the nearest supported step. Zero mutes playback."),
                 "display.set_brightness" to percentCommand("Set manual system brightness. Zero means minimum, not screen off. Night dim still overrides brightness outside calls."),
-            ),
+            ) + MediaControls.descriptions.mapValues { (_, description) ->
+                JSONObject().put("description", description)
+                    .put("required", JSONObject()).put("optional", JSONObject())
+            },
         )
     }
 
@@ -2015,6 +2019,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         onBeforeStateUpdateForTest: (() -> Unit)? = null,
     ): JSONObject {
         return when (name) {
+            in MediaControls.descriptions -> {
+                if (ownerKey == null || store?.pairingMatchesOwner(ownerKey) != true) {
+                    return JSONObject().put("ok", false).put("error", "unpaired")
+                }
+                val ctx = appContext ?: return JSONObject().put("ok", false).put("error", "device unavailable")
+                MediaControls.execute(ctx, name)
+            }
             "audio.set_volume", "display.set_brightness" -> {
                 fun errorResult(reason: String) = JSONObject().put("ok", false).put("error", reason)
                 val value = (params.opt("percent") as? Number)?.toDouble()

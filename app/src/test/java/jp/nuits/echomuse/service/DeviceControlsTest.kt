@@ -7,6 +7,15 @@ import org.junit.Test
 class DeviceControlsTest {
     private val commands = listOf("audio.set_volume", "display.set_brightness")
 
+    @Test fun registersMediaCommandsAndRejectsUnpairedAccess() {
+        val registered = EchoMuseRuntime.buildDeviceDescription("test").registerMessage("1")
+            .getJSONObject("params").getJSONObject("commands_v2")
+        for (name in listOf("media.play", "media.pause", "media.next", "media.previous", "media.now_playing")) {
+            assertEquals(0, registered.getJSONObject(name).getJSONObject("required").length())
+            assertEquals("unpaired", EchoMuseRuntime.executeDeviceCommand(name, JSONObject()).getString("error"))
+        }
+    }
+
     @Test fun registersRequiredIntegerPercent() {
         val registered = EchoMuseRuntime.buildDeviceDescription("test").registerMessage("1")
             .getJSONObject("params").getJSONObject("commands_v2")

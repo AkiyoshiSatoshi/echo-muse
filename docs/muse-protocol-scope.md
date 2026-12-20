@@ -12,6 +12,15 @@ synoa の基準更新は独立して行う。両製品で結果が異なる場�
 - 音声、映像、アバター、RTC、ウェイクワードを追跡する。RTC は Python による SRTP と SRTCP の復号、STUN のバイト比較、JOIN の Thrift Compact フィールド検査を行う。音声は公式イベントごとの発話判定とサンプルレートを比較する。
 - チャット本文の抽出、汎用的な端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。`device.health`、`display.card`、`device.guide` と以下のコマンドを公開する。
 
+## メディア再生
+
+LineageOS の「通知へのアクセス」で Echo Muse を許可すると、Android が最優先とするアクティブな MediaSession を操作できる。通知の内容は使用しない。
+
+- `media.play`、`media.pause`、`media.next`、`media.previous` は再生、一時停止、次の曲、前の曲をプレーヤーに要求する。`sent` は操作の送信を示す。
+- `media.now_playing` は再生状態と、プレーヤーが提供する曲名・アーティスト名を返す。
+
+いずれも引数は不要。アクティブなセッションがない場合はアプリを起動せずエラーを返す。
+
 ## 音量と画面の明るさ
 
 どちらも `percent` に 0〜100 の整数を指定する。
