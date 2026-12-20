@@ -1,9 +1,9 @@
 // 更新は updates に1件ずつ追加。date は main への取り込み日時（ISO 8601、日本時間 +09:00）。
 // commits は関連する実装コミットの SHA を古い順に列挙。同じ変更を複数の記事から参照できる。
 // id は記事URLの一部。半角英数字とハイフンで重複しない名前を付け、公開後は変更しない。
-// picture は index.html 内の SVG シンボル ID または画像パス。
+// picture は layout.html 内の SVG シンボル ID または画像パス。
 // kind は絞り込み、summary は一覧、body は本文のHTML、task は記事ごとの適用指示。
-const updates = [
+export const updates = [
  {
  id:'pairing-switch',
  date:'2026-12-20T06:57:50+09:00',
@@ -74,14 +74,14 @@ const updates = [
  },
 ];
 
-// main に取り込むまでは公開日時を付けず、モックの「開発中」に表示する。
+// 下書きは公開用 HTML、RSS、JSON に含めない。
 const unpublished = [];
 
 // 各記事の指示に共通の前提と確認手順を添える。
-function commitUrl(sha){
+export function commitUrl(sha){
  return 'https://github.com/nuitsjp/echo-muse/commit/'+sha;
 }
-function promptFor(n){
+export function promptFor(n){
  const references=n.commits ? `関連コミットをすべて読み、後続の修正も含めてこの記事に関係する変更だけを取り込んでください。
 ${n.commits.map(commitUrl).join('\n')}
 

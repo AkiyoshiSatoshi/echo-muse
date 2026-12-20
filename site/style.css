@@ -16,7 +16,7 @@ nav{gap:32px;font-size:14px;font-weight:600}
 .navlink:hover,.entry:hover .title{color:var(--blue)}
 .feed{display:flex;align-items:center;gap:7px;color:#45536a;font-family:Arial,sans-serif}
 .feed .icon{width:16px;height:16px}
-.feed small{font-size:11px;line-height:1.6;font-weight:500;border-radius:5px;padding:1px 6px;background:#f1f4f8;color:#536078}
+.feed:hover{color:var(--blue)}
 .hero{background:linear-gradient(115deg,#f8fbff 0%,#f0f6ff 58%,#e9f3ff 100%);overflow:hidden}
 .hero .wrap{display:grid;grid-template-columns:1fr 50%;align-items:center;min-height:362px}
 .intro{padding:44px 0 48px;position:relative;z-index:1}
@@ -27,7 +27,6 @@ h1 .marked{position:relative;display:inline-block}
 .intro p{font-size:16px;color:#41516a;line-height:1.95;margin-top:30px;letter-spacing:.01em}
 .art{display:block;width:100%;height:auto;overflow:visible}
 .updates{padding:46px 0 68px}
-#upcoming{padding-top:0}
 .sectionhead{padding-bottom:20px;border-bottom:1px solid var(--line);gap:14px;flex-wrap:wrap}
 h2{font-size:26px;letter-spacing:-.045em;line-height:1.4}
 .filters{gap:4px;flex-wrap:wrap}.filters button{border-radius:40px;font-size:14px;font-weight:600;padding:6px 17px;color:#526178}
