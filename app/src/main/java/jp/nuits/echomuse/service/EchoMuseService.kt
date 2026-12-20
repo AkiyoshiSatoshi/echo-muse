@@ -45,6 +45,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
@@ -161,6 +162,7 @@ object EchoMuseRuntime {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + runtimeExceptionHandler)
     private val _state = MutableStateFlow(EchoMuseUiState())
     val state: StateFlow<EchoMuseUiState> = _state.asStateFlow()
+    internal val commandPermissions = CommandPermissions()
 
     private var appContext: Context? = null
     private var store: GadgetStateStore? = null
@@ -273,7 +275,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `device.health` to inspect uptime, memory, Wi-Fi and wake-word status.
 - Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
 - Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100).
-- Use `media.play`, `media.pause`, `media.next`, `media.previous`, and `media.now_playing` for the active Android media player. Use pause for stop requests. These commands cannot launch a player."""
+- Use `media.play`, `media.pause`, `media.next`, `media.previous`, and `media.now_playing` for the active Android media player. Use pause for stop requests. These commands cannot launch a player.
+- On permission_required, explain the requested access and ask the user to allow it and return to Echo Muse. On permission_pending, wait for the user. Do not repeat the command or claim success. The device retries once on return and displays the result locally."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -1845,7 +1848,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         if (!st.pairingMatchesOwner(ownerKey)) {
                             JSONObject().put("ok", false).put("error", "unpaired")
                         } else {
-                            executeDeviceCommand(cmdName, params, ownerKey)
+                            dispatchDeviceCommand(cmdName, params, ownerKey)
                         }
                     },
                 )
@@ -2012,6 +2015,21 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         )
     }
 
+    internal suspend fun dispatchDeviceCommand(name: String, params: JSONObject, ownerKey: String): JSONObject {
+        if (commandPermissions.isPending(name, ownerKey, SystemClock.elapsedRealtime())) {
+            return CommandPermissions.pendingError()
+        }
+        val result = executeDeviceCommand(name, params, ownerKey)
+        if (result.optString("error") != CommandPermissions.REQUIRED) return result
+        return withContext(Dispatchers.Main.immediate) {
+            if (store?.pairingMatchesOwner(ownerKey) != true) {
+                JSONObject().put("ok", false).put("error", "unpaired")
+            } else {
+                commandPermissions.request(name, params, ownerKey, SystemClock.elapsedRealtime())
+            }
+        }
+    }
+
     internal fun executeDeviceCommand(
         name: String,
         params: JSONObject,
@@ -2024,6 +2042,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     return JSONObject().put("ok", false).put("error", "unpaired")
                 }
                 val ctx = appContext ?: return JSONObject().put("ok", false).put("error", "device unavailable")
+                if (!MediaControls.hasAccess(ctx)) return CommandPermissions.missingAccess()
                 MediaControls.execute(ctx, name)
             }
             "audio.set_volume", "display.set_brightness" -> {
@@ -2049,7 +2068,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         .put("level", actual).put("max_level", max)
                 } else {
                     if (!Settings.System.canWrite(ctx)) {
-                        return errorResult("Allow Echo Muse to modify system settings in Android Settings")
+                        return CommandPermissions.missingAccess()
                     }
                     val resolver = ctx.contentResolver
                     val level = levelForPercent(value.toInt(), 255).coerceAtLeast(1)

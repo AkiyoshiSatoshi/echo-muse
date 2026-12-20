@@ -594,7 +594,7 @@ class LinkSession(
     private val appId: String? = null,
     private val ownerGuard: () -> Boolean = { true },
     private val onRegistered: (museName: String?) -> Unit = {},
-    private val onCommand: (name: String, params: JSONObject) -> JSONObject = { _, _ ->
+    private val onCommand: suspend (name: String, params: JSONObject) -> JSONObject = { _, _ ->
         JSONObject().put("ok", false).put("error", "unsupported command")
     },
     private val httpClient: OkHttpClient = MuseApi.httpClient,

@@ -5,6 +5,8 @@ import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -21,8 +23,10 @@ import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -55,13 +59,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.protocol.AvatarAssets
 import jp.nuits.echomuse.protocol.GadgetStateStore
 import jp.nuits.echomuse.service.CallPhase
+import jp.nuits.echomuse.service.CommandPermissions
 import jp.nuits.echomuse.service.EchoMuseRuntime
 import jp.nuits.echomuse.service.EchoMuseService
 import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
+import jp.nuits.echomuse.service.MediaAccessService
 import jp.nuits.echomuse.service.ScreenStage
 import jp.nuits.echomuse.wakeword.WakeSensitivity
 import java.time.LocalDateTime
@@ -243,6 +250,7 @@ class MainActivity : Activity() {
     private var clockJob: Job? = null
 
     private lateinit var rootFrame: FrameLayout
+    private var commandBanner: TextView? = null
     private lateinit var perimeterView: PerimeterFrameView
     private lateinit var dimScrimView: View
 
@@ -362,6 +370,59 @@ class MainActivity : Activity() {
         renderState(EchoMuseRuntime.state.value)
         applyImmersiveFullscreen()
         EchoMuseRuntime.refreshPermissions()
+        val permissions = EchoMuseRuntime.commandPermissions
+        permissions.openSettings = ::openCommandSettings
+        val command = permissions.takeOnReturn() ?: return
+        uiScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                command.retry(SystemClock.elapsedRealtime()) { name, params, owner ->
+                    EchoMuseRuntime.executeDeviceCommand(name, params, owner)
+                }
+            }
+            showCommandResult(message)
+        }
+    }
+
+    private fun openCommandSettings(command: CommandPermissions.Pending): Boolean {
+        val intent = if (command.brightness) {
+            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+        } else {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                ComponentName(this, MediaAccessService::class.java).flattenToString(),
+            )
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun showCommandResult(message: String) {
+        commandBanner?.let { rootFrame.removeView(it) }
+        val banner = label(message, 23, true).apply {
+            setTextColor(ink)
+            background = roundedBg(mint, 25f)
+            setPadding(24, 12, 24, 12)
+            maxWidth = 864
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        commandBanner = banner
+        val layout = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        layout.bottomMargin = 32
+        rootFrame.addView(banner, layout)
+        banner.postDelayed({
+            if (commandBanner === banner) {
+                rootFrame.removeView(banner)
+                commandBanner = null
+            }
+        }, 5_000L)
     }
 
     override fun onAttachedToWindow() {
@@ -402,6 +463,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        EchoMuseRuntime.commandPermissions.openSettings = null
         resumed = false
         super.onPause()
         walk.stop()

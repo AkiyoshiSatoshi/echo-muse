@@ -1,5 +1,6 @@
 package jp.nuits.echomuse.service
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
@@ -19,6 +20,10 @@ internal object MediaControls {
         "media.previous" to "Skip to the previous track in the active player.",
         "media.now_playing" to "Get playback state, track title and artist from the active player when available.",
     )
+
+    fun hasAccess(context: Context): Boolean =
+        context.getSystemService(NotificationManager::class.java)
+            ?.isNotificationListenerAccessGranted(ComponentName(context, MediaAccessService::class.java)) == true
 
     fun execute(context: Context, name: String): JSONObject {
         fun failure(message: String) = JSONObject().put("ok", false).put("error", message)

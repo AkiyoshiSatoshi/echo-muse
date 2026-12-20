@@ -28,7 +28,29 @@ LineageOS の「通知へのアクセス」で Echo Muse を許可すると、An
 - `audio.set_volume` はメディア音量を最も近い段階に丸め、変更後の音量を返す。0 は消音になる。
 - `display.set_brightness` は端末全体の明るさを手動設定に切り替える。0 は最低輝度を表す。夜間減光が有効な間は通話時を除いて減光表示が優先される。
 
-明るさを変更するには、LineageOS の「設定」→「アプリと通知」→「特別なアプリアクセス」→「システム設定の変更」で Echo Muse を許可する。
+## 操作に必要な権限と Muse への応答
+
+Echo Muse はコマンドを実行するたびに Android の許可状態を確認する。音量変更の `MODIFY_AUDIO_SETTINGS` は通常権限で、利用者の追加操作は不要。明るさは [Settings.System.canWrite](https://developer.android.com/reference/android/provider/Settings.System#canWrite(android.content.Context))、音楽アプリの操作は [NotificationManager.isNotificationListenerAccessGranted](https://developer.android.com/reference/android/app/NotificationManager#isNotificationListenerAccessGranted(android.content.ComponentName)) で確認する。
+
+1. Muse が `link.invoke` で操作を要求する。許可済みなら実行結果を返す。
+2. 未許可で Echo Muse が前面にあるときは、対象アプリを指定して「システム設定の変更」または「通知へのアクセス」を開く。開けなかった場合やバックグラウンドでは保留せず、理由を返す。
+3. 設定画面を開いた時点で、元の要求と同じ ID の `link.result` を1回返す。`ok: false` とし、`error` に `permission_required`、必要な権限、許可して戻るよう案内する依頼を含める。`device.guide` にも操作を繰り返さないよう記載する。Muse が案内を発話するかどうかや発話のタイミングは端末から保証できない。
+4. [CommandPermissions.kt](../app/src/main/java/jp/nuits/echomuse/service/CommandPermissions.kt) が操作名、明るさの指定値、ペアリングの識別子、開始時刻をメモリに1件だけ保持する。保留中の同じコマンドや別の権限要求には `permission_pending` を返し、先の依頼を上書きしない。
+5. [MainActivity.onResume](../app/src/main/java/jp/nuits/echomuse/ui/MainActivity.kt) で保留した操作を一度だけ取り出す。2分以内で、同じペアリングが有効かつ許可済みの場合に実行する。未許可や期限切れなら取り消す。アプリのプロセスが終了した場合も保留した操作は残らない。結果は端末に5秒間表示し、Muse に2回目の結果は送らない。
+
+### SDK の調査結果
+
+2026年12月20日に `upstream/muse-gadget-sdk.json` の基準コミット `31cc6f6c244970e3c8ab7bbda42af8a4b1375822` を確認した。
+
+- [デバイス記述の仕様](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/protocols/DEVICE.md#L138-L150) では、コマンド単位の説明を登録し、複数の操作に共通する使い方を `device.guide` に記載できる。Android の許可状態は端末で判定する。
+- [Linux 版のコマンド処理](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L921-L982) は要求 ID に対応する結果を返す。[承認を扱う公式例](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/examples/command_guard/README.md#L157-L168) では、実行中のコマンドをユーザーの承認待ちにして再開する手順が定義されていない。そこで通信上の要求は設定画面を開いた時点で完了させ、復帰後の操作を端末側で管理する。2分という期限は Echo Muse が独自に設定している。
+- [send_chat](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L427-L451) は端末からユーザーメッセージとして新しい会話ターンを開始する。`output_modality="voice"` を指定すれば [stream_tts](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L722-L735) で返信音声を取得できる。進行中のリアルタイム通話に許可結果を挿入して発話を指示する公開手段は確認できなかった。Echo Muse ではこれらのチャット送信・読み上げ処理を実装していない。
+
+### 実機での確認範囲
+
+Echo Show 5 第2世代（LineageOS 18.1、Android 11）で、検証用の Android Instrumentation からコマンド処理を呼び出した。明るさ変更と曲送りのそれぞれで、対象の設定画面への遷移、重複要求の抑止、許可後の実行、未許可で戻った場合の取り消し、結果表示を確認した。別の画面からもう一度戻っても曲送りは再実行されなかった。
+
+検証時の許可状態は ADB のシェルコマンドで切り替え、曲送りには無音のテスト用 MediaSession を使用した。実際の音声での依頼、Muse の発話、個別の音楽アプリとの組み合わせは未検証。
 
 ## 通信時の制約
 
