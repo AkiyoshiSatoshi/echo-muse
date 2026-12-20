@@ -19,7 +19,7 @@ function page(path,title,description,content) {
 
 const icon=name=>`<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
 function meta(n){
- const stamp= `<time datetime="${n.date}" title="main への取り込み日時（日本時間）">${n.date.slice(0,10).replaceAll('-','.')} ${n.date.slice(11,16)} JST</time>`;
+ const stamp= `<time datetime="${n.date}" title="公開日時（日本時間）">${n.date.slice(0,10).replaceAll('-','.')} ${n.date.slice(11,16)} JST</time>`;
  return `<div class="meta">${stamp}<span class="tag ${n.kind==='改善'?'':'add'}">${n.kind}</span></div>`;
 }
 const thumb=n=>n.picture.startsWith('#')
@@ -36,7 +36,7 @@ function article(n){
  <button class="jump">プロンプトへ ↓</button>
  <div class="headline">${thumb(n)}<div>${meta(n)}<h1 tabindex="-1">${n.title}</h1></div></div>
  <div class="columns">
-   <div class="content">${n.body}${refs?`<p class="references">関連コミット　${refs}</p>`:''}</div>
+   <div class="content">${n.body}${refs?`<p class="references">変更の記録（GitHub）　${refs}</p>`:''}</div>
    <section class="prompt" aria-labelledby="promptTitle">
     <div class="bar">
      <div class="prompt-head">
@@ -48,7 +48,7 @@ function article(n){
        <svg class="icon" aria-hidden="true"><use class="initial" href="#copy"/><use class="done" href="#check"/></svg>
        <span aria-live="polite">コピー</span>
       </button>
-      ${icon('next')}<span class="destination">${icon('chat')}<span><span class="qualifier">手元の</span>AIに貼り付け</span></span>
+      ${icon('next')}<span class="destination">${icon('chat')}<span><span class="qualifier">お使いの</span>AIに貼り付け</span></span>
      </div>
      <p class="feedback" role="status"></p>
     </div>
@@ -68,9 +68,9 @@ const filters=[...new Set(notes.map(n=>n.kind))].map(kind=>
 const home=read('index.html')
  .replace('{{filters}}',()=>filters)
  .replace('{{entries}}',()=>notes.map(entry).join(''));
-page('/','Echo Muse 開発ノート','Echo Show 5 で Muse を使うための開発記録と、変更を手元の AI で取り込むためのプロンプト。',home);
-page('/about','Echo Museとは？ | Echo Muse 開発ノート','Echo Show 5 で Meta の Muse と会話できる個人開発プロジェクトです。',read('about.html'));
-page('/devices','デバイス一覧 | Echo Muse 開発ノート','LineageOS の対象機種、Echo Muse の検証状況、ジェイルブレイクの報告と Fire OS の利用条件。',read('devices.html'));
+page('/','Echo Muse 開発ノート','Echo Show 5 で AI「Muse」を使うための更新記録。気になる改善は、お使いのAIにプロンプトを貼って反映できます。',home);
+page('/about','Echo Museとは？ | Echo Muse 開発ノート','Echo Show 5 の画面にいるアバターと声で会話できる、Meta の AI「Muse」向けの個人プロジェクトです。',read('about.html'));
+page('/devices','使える機種 | Echo Muse 開発ノート','Echo Muse の動作確認済み機種、OS を入れ替えられる候補、標準の Fire OS のまま使える可能性をまとめています。',read('devices.html'));
 for(const n of notes){
  page('/notes/'+n.id,n.title+' | Echo Muse 開発ノート',n.summary,article(n));
 }
@@ -86,7 +86,7 @@ write('rss.xml',`<?xml version="1.0" encoding="UTF-8"?>
 <title>Echo Muse 開発ノート</title>
 <link>${origin}/</link>
 <atom:link href="${origin}/rss.xml" rel="self" type="application/rss+xml"/>
-<description>Echo Muse の変更点と手元の AI で取り込むためのプロンプト</description>
+<description>Echo Muse の更新記録と、お使いの AI に貼って反映できるプロンプト</description>
 <language>ja</language>
 ${feed.map(n=>`<item>
 <title>${escape(n.title)}</title>
