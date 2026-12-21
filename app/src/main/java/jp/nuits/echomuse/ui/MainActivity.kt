@@ -60,8 +60,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import jp.nuits.echomuse.protocol.AvatarAssets
-import jp.nuits.echomuse.protocol.GadgetStateStore
 import jp.nuits.echomuse.service.CallPhase
 import jp.nuits.echomuse.service.CommandPermissions
 import jp.nuits.echomuse.service.EchoMuseRuntime
@@ -70,7 +68,9 @@ import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
 import jp.nuits.echomuse.service.MediaAccessService
 import jp.nuits.echomuse.service.ScreenStage
-import jp.nuits.echomuse.wakeword.WakeSensitivity
+import jp.nuits.muse.protocol.AvatarAssets
+import jp.nuits.muse.protocol.GadgetStateStore
+import jp.nuits.muse.wakeword.WakeSensitivity
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale

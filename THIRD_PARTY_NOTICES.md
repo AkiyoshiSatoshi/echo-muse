@@ -1,17 +1,24 @@
 # Third-Party Notices
 
 `echo-muse` is licensed under the [MIT License](LICENSE).
-This repository includes or links third-party open-source components (including prebuilt `armeabi-v7a` native binaries in `app/src/main/jniLibs/armeabi-v7a/` and protocol conformance test vectors in `app/src/test/resources/vectors/`) governed by the licenses below.
+`echo-muse` links third-party open-source components via Gradle (including [`nuitsjp/muse-gadget-android`](https://github.com/nuitsjp/muse-gadget-android) AARs that bundle `arm64-v8a` and `armeabi-v7a` native binaries `libmuse_opus.so` and `libmuse_wakeword.so`) governed by the licenses below.
 
 ---
 
-## 1. Meta `muse-gadget-sdk`
+## 1. `nuitsjp/muse-gadget-android`
 
-- **Source**: <https://github.com/facebookincubator/muse-gadget-sdk>
-- **Used in**:
-  - `app/src/main/jniLibs/armeabi-v7a/libmuse_wakeword.so` (`muse_wakeword` C/C++ runner, resampler, and embedded `hey_muse.pte` wake-word model)
-  - `app/src/test/resources/vectors/link_pairing_v5.json` and `app/src/test/resources/vectors/vm-select-v1.json` (protocol conformance test vectors)
-  - Protocol interoperability port in `app/src/main/java/jp/nuits/echomuse/protocol/` and `app/src/main/java/jp/nuits/echomuse/rtc/`
+- **Repository**: <https://github.com/nuitsjp/muse-gadget-android> (`com.github.nuitsjp.muse-gadget-android:media-rtc`, `wakeword`, and transitive `core`)
+- **Used for**: Muse Gadget BLE pairing, Noise XX / Device API / Link protocol, Realtime voice & RTC video call, `sound.play` playback, `libmuse_opus.so`, and `libmuse_wakeword.so` (`arm64-v8a` and `armeabi-v7a`)
+- **License**: MIT License
+
+---
+
+## 2. Meta `muse-gadget-sdk`
+
+- **Repository**: <https://github.com/meta/muse-gadget-sdk>
+- **Used in** (via `com.github.nuitsjp.muse-gadget-android`):
+  - `libmuse_wakeword.so` (`muse_wakeword` C/C++ runner, resampler, and embedded `hey_muse.pte` wake-word model)
+  - Protocol interoperability implementation in `muse-gadget-android` (`core` and `media-rtc`)
 - **License**: Apache License 2.0
 
 ```text
@@ -32,10 +39,10 @@ limitations under the License.
 
 ---
 
-## 2. Xiph.Org `libopus` (1.5.2)
+## 3. Xiph.Org `libopus` (1.5.2)
 
-- **Source**: <https://opus-codec.org/> (`https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz`)
-- **Used in**: `app/src/main/jniLibs/armeabi-v7a/libmuse_opus.so`
+- **Repository**: <https://opus-codec.org/> (`https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz`)
+- **Used in**: `libmuse_opus.so` (bundled in `com.github.nuitsjp.muse-gadget-android:media-rtc`)
 - **License**: BSD 3-Clause License
 
 ```text
@@ -87,10 +94,10 @@ https://datatracker.ietf.org/ipr/1526/
 
 ---
 
-## 3. PyTorch `ExecuTorch`
+## 4. PyTorch `ExecuTorch`
 
-- **Source**: <https://github.com/pytorch/executorch> (via ESP Component Registry `pytorch/executorch`)
-- **Used in**: `app/src/main/jniLibs/armeabi-v7a/libmuse_wakeword.so` (including FlatBuffers headers under Apache License 2.0)
+- **Repository**: <https://github.com/pytorch/executorch> (via ESP Component Registry `pytorch/executorch`)
+- **Used in**: `libmuse_wakeword.so` (bundled in `com.github.nuitsjp.muse-gadget-android:wakeword`, including FlatBuffers headers under Apache License 2.0)
 - **License**: BSD 3-Clause License
 
 ```text
@@ -135,18 +142,18 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
-## 4. Espressif `esp-nn` (1.5.0) & ESPHome `esp-micro-speech-features` (1.2.3)
+## 5. Espressif `esp-nn` (1.5.0) & ESPHome `esp-micro-speech-features` (1.2.3)
 
-- **Sources**:
+- **Repositories**:
   - <https://github.com/espressif/esp-nn> (Copyright 2020-2024 Espressif Systems (Shanghai) CO LTD)
   - <https://github.com/esphome/esp-micro-speech-features> (Copyright The TensorFlow Authors / ESPHome)
-- **Used in**: `app/src/main/jniLibs/armeabi-v7a/libmuse_wakeword.so`
+- **Used in**: `libmuse_wakeword.so` (bundled in `com.github.nuitsjp.muse-gadget-android:wakeword`)
 - **License**: Apache License 2.0 (<http://www.apache.org/licenses/LICENSE-2.0>)
 
 ---
 
-## 5. Runtime Maven Dependencies (Fetched via Gradle)
+## 6. Runtime Maven Dependencies (Fetched via Gradle)
 
 - **Kotlin Coroutines** (`org.jetbrains.kotlinx:kotlinx-coroutines-*`) — Apache License 2.0
-- **OkHttp** (`com.squareup.okhttp3:okhttp`) — Apache License 2.0
-- **Bouncy Castle Provider** (`org.bouncycastle:bcprov-jdk18on`) — MIT License
+- **OkHttp** (`com.squareup.okhttp3:okhttp`, transitive via `muse-gadget-android:core`) — Apache License 2.0
+- **Bouncy Castle Provider** (`org.bouncycastle:bcprov-jdk18on`, transitive via `muse-gadget-android:core`) — MIT License

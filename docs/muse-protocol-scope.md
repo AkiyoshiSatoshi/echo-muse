@@ -1,16 +1,20 @@
-# Echo Muse が追随する Gadget SDK の範囲
+# Echo Muse が利用する Gadget SDK の範囲
 
-日次の確認は `mise run upstream:check` で行う。変更があるときは
-[追随手順](../.agents/skills/muse-upstream-sync/SKILL.md) に従う。
-`upstream/muse-gadget-sdk.json` の `baselineCommit` は、このリポジトリで検証済みのコミットを表す。
-パスは `scopeRules` の先頭から判定し、最初に一致した規則の `kotlinTargets` に反映する。
-synoa の基準更新は独立して行う。両製品で結果が異なる場合は同じコミットの Python 実装と公式ベクターを使って差を特定する。
+Meta の `muse-gadget-sdk` に対する仕様追随、公式テストベクター・Python 実装との相互運用検証、および `libmuse_opus.so` / `libmuse_wakeword.so` のビルドは [`nuitsjp/muse-gadget-android`](https://github.com/nuitsjp/muse-gadget-android) リポジトリ側で行う。
+`echo-muse` は `settings.gradle.kts` で `com.github.nuitsjp.muse-gadget-android` グループに限定した JitPack リポジトリを宣言し、`app/build.gradle.kts` から `media-rtc`（`core` を推移的に含む）と `wakeword` のバージョンを指定して取り込む。
 
 ## 対象
 
-- 通信と認証は Noise XX、Protobuf、BLE、Pairing v5、VM 選択、API、Link を対象にする。
-- 音声、映像、アバター、RTC、ウェイクワードを追跡する。RTC は Python による SRTP と SRTCP の復号、STUN のバイト比較、JOIN の Thrift Compact フィールド検査を行う。音声は公式イベントごとの発話判定とサンプルレートを比較する。
-- チャット本文の抽出、汎用的な端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。`device.health`、`display.card`、`device.guide` と以下のコマンドを公開する。
+- 通信・認証（Noise XX、Protobuf、BLE Community Pairing v5、VM 選択、Device API、Link、クラッシュレポート送信）、音声・映像通話（24kHz PCM・Opus・ICE-lite STUN・SRTP/SRTCP・MediaCodec H.264 デコード）、アバター同期、効果音再生（`sound.play`）、ウェイクワード推論は `muse-gadget-android` の公開 API を利用する。
+- チャット本文の抽出、汎用的な端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。Echo Muse は `echomuse.health`、`display.card`、`sound.play`、`device.guide` と以下の端末操作コマンドを公開する（`device.*` は SDK 予約接頭辞のため `device.health` は `echomuse.health` に改名した）。
+- `SavedPairing` は `pairing_id` フィールドを必須とする。`pairing_id` を持たない旧形式の `pairing.json` は読み込まれないため、更新後は再ペアリングが必要。
+
+## 効果音・通知音の再生（`sound.play`）
+
+`muse-gadget-android` の `AndroidSoundPlayer` と `LinkSession.soundPlayCommand` により、`sound.play` コマンドを公開する。
+
+- Muse の VM 上にある MP3 ファイルを `/fs/raw/` 経由で取得して再生する（最大 512 KiB、最長 30 秒）。
+- 同時再生は 1 件のみで、再生中の重複要求は `busy` を返す。音声通話開始・制御接続終了・アンペアリング・サービス終了時に `AndroidSoundPlayer.close()` で再生を停止してリソースを解放する。
 
 ## メディア再生
 
@@ -34,17 +38,17 @@ Echo Muse はコマンドを実行するたびに Android の許可状態を確�
 
 1. Muse が `link.invoke` で操作を要求する。許可済みなら実行結果を返す。
 2. 未許可で Echo Muse が前面にあるときは、対象アプリを指定して「システム設定の変更」または「通知へのアクセス」を開く。開けなかった場合やバックグラウンドでは保留せず、理由を返す。
-3. 設定画面を開いた時点で、元の要求と同じ ID の `link.result` を1回返す。`ok: false` とし、`error` に `permission_required`、必要な権限、許可して戻るよう案内する依頼を含める。`device.guide` にも操作を繰り返さないよう記載する。Muse が案内を発話するかどうかや発話のタイミングは端末から保証できない。
-4. [CommandPermissions.kt](../app/src/main/java/jp/nuits/echomuse/service/CommandPermissions.kt) が操作名、明るさの指定値、ペアリングの識別子、開始時刻をメモリに1件だけ保持する。保留中の同じコマンドや別の権限要求には `permission_pending` を返し、先の依頼を上書きしない。
+3. 設定画面を開いた時点で、元の要求と同じ ID の `link.result` を1回返す。`CommandFailure` により `ok: false` とし、`error.code` に `permission_required`、`error.message` に必要な権限と許可して戻るよう案内する依頼を含める。`device.guide` にも操作を繰り返さないよう記載する。Muse が案内を発話するかどうかや発話のタイミングは端末から保証できない。
+4. [CommandPermissions.kt](../app/src/main/java/jp/nuits/echomuse/service/CommandPermissions.kt) が操作名、明るさの指定値、ペアリングの識別子、開始時刻をメモリに1件だけ保持する。保留中の同じコマンドや別の権限要求には `error.code = permission_pending` を返し、先の依頼を上書きしない。
 5. [MainActivity.onResume](../app/src/main/java/jp/nuits/echomuse/ui/MainActivity.kt) で保留した操作を一度だけ取り出す。2分以内で、同じペアリングが有効かつ許可済みの場合に実行する。未許可や期限切れなら取り消す。アプリのプロセスが終了した場合も保留した操作は残らない。結果は端末に5秒間表示し、Muse に2回目の結果は送らない。
 
 ### SDK の調査結果
 
-2026年12月20日に `upstream/muse-gadget-sdk.json` の基準コミット `31cc6f6c244970e3c8ab7bbda42af8a4b1375822` を確認した。
+2026年12月20日に Meta `muse-gadget-sdk` のコミット `31cc6f6c244970e3c8ab7bbda42af8a4b1375822` を確認した。
 
-- [デバイス記述の仕様](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/protocols/DEVICE.md#L138-L150) では、コマンド単位の説明を登録し、複数の操作に共通する使い方を `device.guide` に記載できる。Android の許可状態は端末で判定する。
-- [Linux 版のコマンド処理](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L921-L982) は要求 ID に対応する結果を返す。[承認を扱う公式例](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/examples/command_guard/README.md#L157-L168) では、実行中のコマンドをユーザーの承認待ちにして再開する手順が定義されていない。そこで通信上の要求は設定画面を開いた時点で完了させ、復帰後の操作を端末側で管理する。2分という期限は Echo Muse が独自に設定している。
-- [send_chat](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L427-L451) は端末からユーザーメッセージとして新しい会話ターンを開始する。`output_modality="voice"` を指定すれば [stream_tts](https://github.com/facebookincubator/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L722-L735) で返信音声を取得できる。進行中のリアルタイム通話に許可結果を挿入して発話を指示する公開手段は確認できなかった。権限の案内にはチャット送信を使わない。
+- [デバイス記述の仕様](https://github.com/meta/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/protocols/DEVICE.md#L138-L150) では、コマンド単位の説明を登録し、複数の操作に共通する使い方を `device.guide` に記載できる。Android の許可状態は端末で判定する。
+- [Linux 版のコマンド処理](https://github.com/meta/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L921-L982) は要求 ID に対応する結果を返す。[承認を扱う公式例](https://github.com/meta/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/examples/command_guard/README.md#L157-L168) では、実行中のコマンドをユーザーの承認待ちにして再開する手順が定義されていない。そこで通信上の要求は設定画面を開いた時点で完了させ、復帰後の操作を端末側で管理する。2分という期限は Echo Muse が独自に設定している。
+- [send_chat](https://github.com/meta/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L427-L451) は端末からユーザーメッセージとして新しい会話ターンを開始する。`output_modality="voice"` を指定すれば [stream_tts](https://github.com/meta/muse-gadget-sdk/blob/31cc6f6c244970e3c8ab7bbda42af8a4b1375822/linux/src/musegadget/link_client.py#L722-L735) で返信音声を取得できる。進行中のリアルタイム通話に許可結果を挿入して発話を指示する公開手段は確認できなかった。権限の案内にはチャット送信を使わない。
 
 ### 実機での確認範囲
 
@@ -60,14 +64,8 @@ Echo Show 5 第2世代（LineageOS 18.1、Android 11）で、検証用の Androi
 
 ## 通信時の制約
 
+以下の制約は `muse-gadget-android` の `MuseTrustManager`、`MuseApi`、`GadgetStateStore`（`refresh` / `wake`）側で実装されている。
+
 - Android が検証した経路の証明書と公開鍵を SHA-256 で照合し、侵害済みのルートを拒否する。公式 PEM の廃止済みルートだけでは追加拒否しない。
 - API および WebSocket（`/v1/noise`）のトークン付きリクエストは同一オリジン内のリダイレクトのみ最大5回追跡し、更新用 POST は 307 と 308 のみに限定し、転送時に Proxy-Authorization を除く。更新は直列化し、保存済みトークンを再確認する。更新記録の保存に失敗した場合はリクエストを送信しない。リクエストヘッダーの送信開始前に失敗した場合はすぐ再試行できる。送信開始後の応答未達、応答の解析失敗、更新後の保存失敗、503 を除く 5xx では同じトークンをプロセス内で300秒間再送しない。未送信や503では今回作成した更新記録だけを消す。更新 API が401を返した場合は、更新開始時と同じペアリングだけを解除し、再ペアリングを促す。
 - VM 起動は同じペアリングの全経路で30秒以上空ける。再ペアリング時は最低間隔と VM ごとの待機時間をリセットする。401、403、404 は VM ごとに600秒抑止する。429 と 503 は Retry-After を30〜3600秒に制限し、指定がなければ60秒から倍増する。待機時間に最大25%のジッターを加える。上流 Python と異なり Retry-After のない 503 も指数バックオフの対象とする。
-
-## 検証環境
-
-初回は JDK、Android SDK、mise、uv を用意し、mise.toml を確認して `mise trust` を実行する。
-`mise run verify-interop` が .cache/muse-gadget-sdk に対象コミットを取得する。
-既存クローンを使う場合は `MUSE_SDK_DIR` で指定し、対象の完全なコミット ID と HEAD を揃える。
-`scripts/build_wakeword.py` も同じ場所とコミットを検査する。
-テスト用 JVM プロセスは標準入出力で1行ずつ JSON を交換し、APK には含めない。
