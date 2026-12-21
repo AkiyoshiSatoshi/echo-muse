@@ -7,6 +7,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
+import jp.nuits.muse.protocol.CommandFailure
 import org.json.JSONObject
 
 // Android grants session access to enabled notification listeners. No notification callbacks are needed.
@@ -26,15 +27,13 @@ internal object MediaControls {
             ?.isNotificationListenerAccessGranted(ComponentName(context, MediaAccessService::class.java)) == true
 
     fun execute(context: Context, name: String): JSONObject {
-        fun failure(message: String) = JSONObject().put("ok", false).put("error", message)
-        fun success(payload: JSONObject) = JSONObject().put("ok", true).put("payload", payload)
         val manager = context.getSystemService(MediaSessionManager::class.java)
-            ?: return failure("media service unavailable")
+            ?: throw CommandFailure("unavailable", "media service unavailable")
         val controller = try {
             manager.getActiveSessions(ComponentName(context, MediaAccessService::class.java)).firstOrNull()
         } catch (_: SecurityException) {
-            return failure("Allow notification access for Echo Muse in Android Settings")
-        } ?: return failure("no active media session")
+            throw CommandFailure(CommandPermissions.REQUIRED, "Allow notification access for Echo Muse in Android Settings")
+        } ?: throw CommandFailure("no_active_media_session", "no active media session")
         val state = controller.playbackState
         val payload = JSONObject().put("package", controller.packageName)
         if (name == "media.now_playing") {
@@ -47,22 +46,22 @@ internal object MediaControls {
                 PlaybackState.STATE_ERROR -> "error"
                 else -> "unknown"
             }
-            return success(payload.put("state", status)
+            return payload.put("state", status)
                 .put("title", metadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
-                .put("artist", metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)))
+                .put("artist", metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST))
         }
-        if (state == null) return failure("playback state unavailable")
+        if (state == null) throw CommandFailure("unavailable", "playback state unavailable")
         if ((name == "media.play" && state.state == PlaybackState.STATE_PLAYING) ||
             (name == "media.pause" && state.state == PlaybackState.STATE_PAUSED)
-        ) return success(payload.put("result", "already in requested state"))
+        ) return payload.put("result", "already in requested state")
         val action = when (name) {
             "media.play" -> PlaybackState.ACTION_PLAY
             "media.pause" -> PlaybackState.ACTION_PAUSE
             "media.next" -> PlaybackState.ACTION_SKIP_TO_NEXT
             "media.previous" -> PlaybackState.ACTION_SKIP_TO_PREVIOUS
-            else -> return failure("unknown media command")
+            else -> throw CommandFailure("unsupported", "unknown media command")
         }
-        if (state.actions and action == 0L) return failure("player does not support $name")
+        if (state.actions and action == 0L) throw CommandFailure("unsupported", "player does not support $name")
         val controls = controller.transportControls
         when (action) {
             PlaybackState.ACTION_PLAY -> controls.play()
@@ -70,6 +69,6 @@ internal object MediaControls {
             PlaybackState.ACTION_SKIP_TO_NEXT -> controls.skipToNext()
             PlaybackState.ACTION_SKIP_TO_PREVIOUS -> controls.skipToPrevious()
         }
-        return success(payload.put("result", "sent"))
+        return payload.put("result", "sent")
     }
 }
