@@ -1,30 +1,32 @@
-<main class="subpage">
-<section class="hero"><div class="wrap">
-<div class="intro">
-<h1>Echo Museとは？</h1>
-<p>「Hey Muse」と呼びかけると、Echo Show 5 の画面にいるアバターと声で会話できます。Meta の AI「Muse」を身近な Echo で楽しむための個人プロジェクトです。</p>
-<div class="links"><a class="action" href="/devices">使える機種を見る <svg class="icon" aria-hidden="true"><path d="M4 10h14m-6-6 6 6-6 6"/></svg></a><a class="textlink" href="https://github.com/nuitsjp/echo-muse#readme">導入手順を読む ↗</a></div>
+<main>
+<section class="hero scenes" data-time="0" aria-label="Muse と過ごす一日">
+<div class="room" role="img" aria-label="室内に置いた Echo Show 5 のイメージ">
+<img src="/morning.webp" width="1774" height="887" alt="" fetchpriority="high">
+<img src="/afternoon.webp" width="1774" height="887" alt="" fetchpriority="low">
+<img src="/evening.webp" width="1774" height="887" alt="" fetchpriority="low">
+<div class="display"><img src="/screen.png" width="960" height="480" alt=""><span></span></div>
 </div>
-<img class="art" src="/echo-show.svg" width="550" height="365" alt="Echo Muse の待機画面を表示した Echo Show 5。時刻と「タップして話す」ボタン、白いアバターが並ぶ。">
-</div></section>
-<div class="wrap">
-<div class="features">
-<section><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>
-<h2>声でも、タップでも</h2>
-<p>「Hey Muse」の呼びかけは本体だけで聞き取ります。画面の「タップして話す」からも始められます。</p></section>
-<section><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M6 12h4m4 0h4M6 16h12"/></svg>
-<h2>会話を字幕で追う</h2>
-<p>Muse の表情を見ながら話せます。聞き逃した言葉も、画面の字幕ですぐ確認できます。</p></section>
-<section><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4"/></svg>
-<h2>Echo の操作も声で</h2>
-<p>「音量を下げて」「画面を明るくして」のほか、音楽の一時停止や曲送りも頼めます。必要な許可は初回に案内します。</p></section>
+<div class="wrap words">
+<div class="eyebrow">ECHO MUSE</div>
+<h1 aria-live="polite">朝のひと声から、<br>一日が始まる。</h1>
+<p>Echo Show 5 に「Hey Muse」と呼びかけて、<br>Meta の AI「Muse」と話そう。</p>
+<a class="action primary" href="#start">始め方を見る <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v18m-6-6 6 6 6-6"/></svg></a>
 </div>
-<section class="project">
-<h2>AI と一緒に始めよう</h2>
-<p>「この Echo で Muse を使いたいんだけど、何から始めればいい？」</p>
-<p><a class="textlink" href="https://github.com/nuitsjp/echo-muse#readme">導入手順のリンク</a>とお使いの Echo の機種・世代を添えて、AI に相談してみてください。</p>
-<p>パソコンを操作できる AI なら、準備や設定の多くを任せられます。手作業が必要な場面も、AI に手順を聞きながら進められます。</p>
-<div class="links"><a class="textlink" href="/#updates">開発ノートを読む →</a><a class="textlink" href="https://github.com/facebookincubator/muse-gadget-sdk">Meta の公式開発キット（Gadget SDK） ↗</a></div>
+<div class="sceneNav wrap"><div class="picker" role="group" aria-label="時間帯を選ぶ">
+<button aria-pressed="true"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 17h20M5 21h14M6 17a6 6 0 0112 0M12 3v4M3 9l2 2M21 9l-2 2"/></svg>朝</button><button aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>昼</button><button aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1111 3a7 7 0 0010 10Z"/></svg>夜</button></div>
+</div>
 </section>
-</div>
-</main>
+<section class="story wrap">
+<div class="eyebrow">TALK WITH MUSE</div>
+<h2>そばにいるから、<br>気軽に話せる。</h2>
+<p>「Hey Muse」と呼びかけるか、画面をタップ。アバターの表情を見ながら話せます。聞き逃した言葉は、画面の字幕で追えます。</p>
+</section>
+
+<section id="start"><div class="wrap start">
+<div><div class="eyebrow">GET STARTED</div><h2>AI と一緒に始めよう。</h2>
+<p>お使いの Echo の機種と世代を AI に伝えましょう。パソコンを操作できる AI なら、相談しながら準備や設定の多くを任せられます。</p>
+<a href="/devices" class="action primary">使える機種を見る <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a></div>
+<div class="ask"><small>AI に渡す相談文</small>
+<p id="message">私の Echo で Muse を使いたいです。機種と世代を一緒に確認し、導入手順を読んで、準備から手伝ってください。<br>https://github.com/nuitsjp/echo-muse#readme</p>
+<div><button id="copyIntro" class="action primary"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4a1 1 0 00-1-1H5a2 2 0 00-2 2v9a1 1 0 001 1h1"/></svg><span aria-live="polite">相談文をコピー</span></button><a target="_blank" rel="noopener" href="https://github.com/nuitsjp/echo-muse#readme">導入手順 ↗</a></div></div>
+</div></section></main>
