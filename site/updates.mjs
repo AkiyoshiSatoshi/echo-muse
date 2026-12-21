@@ -5,6 +5,33 @@
 // kind は絞り込み、summary は一覧、body は本文のHTML、task は記事ごとの適用指示。
 export const updates = [
  {
+ id:'muse-gadget-android-sdk',
+ date:'2026-12-22T06:28:05+09:00',
+ commits:['7d87cbcf364b1510db5992eb80c63ab96cba0765'],
+ picture:'#music',
+ kind:'機能追加',
+ title:'共通 Android SDK への移行と効果音再生（sound.play）対応',
+ summary:'通信・通話・ウェイクワード基盤を共通ライブラリ muse-gadget-android（v0.1.0）へ分離し、Muse からの効果音再生（sound.play）と 64bit/32bit 両 ABI の同梱に対応しました。',
+ body:`<p>これまで Echo Muse のリポジトリ内に抱えていた Muse Gadget プロトコル、リアルタイム通話、ウェイクワード推論の実装を、JitPack で配布している共通ライブラリ <a href="https://github.com/nuitsjp/muse-gadget-android" target="_blank" rel="noopener">muse-gadget-android</a>（<code>v0.1.0</code>）に分離しました。今後のプロトコル変更への追随は、依存バージョンの更新だけで済むようになります。</p>
+ <h2>Muse からの効果音・通知音再生（sound.play）</h2>
+ <p>新しく <code>sound.play</code> コマンドに対応し、Muse が用意した短い MP3 音声（最大 512 KiB・最長 30 秒）を Echo Show 5 のスピーカーから再生できます。</p>
+ <h2>64bit / 32bit 両 ABI の同梱とコマンド名の変更</h2>
+ <p><code>arm64-v8a</code>（64bit）と <code>armeabi-v7a</code>（32bit）の両方のネイティブライブラリ（<code>libmuse_opus.so</code> / <code>libmuse_wakeword.so</code>）を APK に同梱し、<code>LinkSession</code> のクラッシュレポート送信にも対応しました。</p>
+ <p>あわせて、SDK の予約名との衝突を避けるため、端末の状態を調べるコマンドを <code>device.health</code> から <code>echomuse.health</code> に改名しています。</p>
+ <blockquote><strong>既存環境から更新するときの注意</strong>
+ <p><code>muse-gadget-android</code> ではペアリング情報（<code>pairing.json</code>）に <code>pairing_id</code> が必須です。<code>pairing_id</code> が保存されていない古いバージョンの設定から更新した場合は未ペアリング扱いになるため、Muse アプリからもう一度ペアリングしてください。</p></blockquote>
+ <h2>動作確認の範囲</h2>
+ <p>Echo Show 5（第2世代 / LineageOS 18.1 / <code>armeabi-v7a</code>）実機で、既存ペアリングからの接続確立、"Hey Muse" ウェイクワードとミュートスイッチ、リアルタイム通話、および <code>sound.play</code>・<code>echomuse.health</code> を含む各端末コマンドの動作を確認済みです。</p>
+ <p><code>arm64-v8a</code>（64bit 端末・エミュレータ）については APK へのネイティブライブラリ同梱確認のみで、実機起動は未検証です。</p>`,
+ task:`Echo Muse の通信・通話・ウェイクワード実装を JitPack の muse-gadget-android（v0.1.0）へ移行し、sound.play と両 ABI 同梱に対応してください。手元で加えている UI・キャラクター演出・独自コマンド等のカスタマイズは維持してください。
+・settings.gradle.kts に com.github.nuitsjp.muse-gadget-android グループ限定の JitPack リポジトリを追加し、app/build.gradle.kts で media-rtc:v0.1.0・wakeword:v0.1.0・kotlinx-coroutines-*:1.11.0 へ切り替えてください。ndk.abiFilters、直接の okhttp / bcprov 依存、interopClasspath タスクは削除してください。
+・app/src/main/java/jp/nuits/echomuse/{ble,protocol,rtc,video,wakeword}、jniLibs、native/、scripts/build_{opus,wakeword}.py、tools/interop/、upstream/、.agents/skills/muse-upstream-sync/、app/src/test/java/jp/nuits/echomuse/protocol/、app/src/test/resources/vectors/、mise.toml を削除し、AndroidAudioEngine.kt からは AndroidPcm24kTrack のみを削除してください。
+・EchoMuseService.kt・CommandPermissions.kt・MediaControls.kt・MainActivity.kt を jp.nuits.muse.* API へ適合させてください。SavedPairing.pairingId、GadgetStateStore.refresh / wake / crashReports、AndroidPcm24kTrack.close()、委譲ラッパー（runtimeSoundPlayer）経由の AndroidSoundPlayer と soundPlayCommand（close() 後も CLOSED で固定せず再生成し、音声通話開始・制御セッション終了・アンペアリング・サービス終了時に停止）、Command / Parameter / JsonType / CommandFailure 契約への移行を行い、device.health を echomuse.health へ改名して DEVICE_GUIDE_MD を 4,096 バイト以内で更新してください。旧 pairing.json 向けの自動補完フォールバックは実装しないでください。
+・手元で独自コマンドを追加している場合は、system. / file. / device. / link. の予約プレフィックスを避けた名前と Parameter / JsonType で jp.nuits.muse.protocol.Command を定義し、成功時は結果ペイロードの JSONObject のみを返し（SDK が {"ok": true, "payload": ...} で包みます）、失敗時は CommandFailure(code, message, payload) を送出する形へ書き換えてください。
+・CommandPermissions.Pending.retry が設定画面復帰後の CommandFailure（permission_required、unpaired、no_active_media_session、その他）を従来の日本語メッセージにマッピングすることを CommandPermissionsTest.kt で、コマンド登録一覧・CommandFailure 契約・SoundPlayer の close 後復帰を DeviceControlsTest.kt で検証してください。
+・.\\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleRelease を実行し、Release APK 内に arm64-v8a / armeabi-v7a の libmuse_opus.so・libmuse_wakeword.so 計4ファイルが含まれることを確認してください。`
+ },
+ {
  id:'pairing-switch',
  date:'2026-12-20T06:57:50+09:00',
  commits:['c838e0e5b0713e920c6d81521ca56a35087da2af'],
@@ -76,31 +103,7 @@ export const updates = [
 
 // 下書きは公開用 HTML、RSS、JSON に含めない。
 // main へのマージ時に date（日本時間 ISO 8601）と commits（実装コミット SHA）を記入して updates へ移す。
-const unpublished = [
- {
- id:'muse-gadget-android-sdk',
- date:'',
- commits:[],
- picture:'#music',
- kind:'機能追加',
- title:'共通 Android SDK への移行と効果音再生（sound.play）対応',
- summary:'通信・通話・ウェイクワード基盤を muse-gadget-android（v0.1.0）へ移行し、Muse からの効果音再生（sound.play）と 64bit/32bit 両 ABI に対応しました。',
- body:`<p>これまで Echo Muse のリポジトリ内に抱えていた Muse Gadget プロトコル、リアルタイム通話、ウェイクワード推論の実装を、共通ライブラリ <a href="https://github.com/nuitsjp/muse-gadget-android" target="_blank" rel="noopener">muse-gadget-android</a>（<code>v0.1.0</code>）に置き換えました。</p>
- <h2>Muse からの効果音・通知音再生（sound.play）</h2>
- <p>新しく <code>sound.play</code> コマンドを公開し、Muse が VM 上に用意した短い MP3 音声（最大 512 KiB・最長 30 秒）を Echo Show 5 のスピーカーから再生できるようになりました。</p>
- <h2>64bit / 32bit 両 ABI 同梱とクラッシュレポート連携</h2>
- <p><code>arm64-v8a</code> と <code>armeabi-v7a</code> の両方のネイティブライブラリ（<code>libmuse_opus.so</code> / <code>libmuse_wakeword.so</code>）を APK に同梱し、<code>LinkSession</code> のクラッシュレポート送信にも対応しています。あわせて、SDK の予約名に合わせてヘルスチェックコマンドを <code>device.health</code> から <code>echomuse.health</code> へ改名しました。</p>
- <blockquote><strong>既存環境から更新するときの注意</strong>
- <p><code>muse-gadget-android</code> ではペアリング情報（<code>pairing.json</code>）に <code>pairing_id</code> が必須です。<code>pairing_id</code> が保存されていない古いバージョンの設定のまま更新した場合は未ペアリング扱いになるため、Muse アプリからもう一度ペアリングしてください。</p></blockquote>
- <p>※ 単体テスト・Lint・Release APK への 4 つの <code>.so</code> ファイル同梱は確認済みです。Echo Show 5 実機での通話および <code>sound.play</code> 再生の確認は別途実施します。</p>`,
- task:`Echo Muse の通信・通話・ウェイクワード実装を JitPack の muse-gadget-android（v0.1.0）へ移行し、sound.play と両 ABI 同梱に対応してください。
-・settings.gradle.kts に com.github.nuitsjp.muse-gadget-android グループ限定の JitPack リポジトリを追加し、app/build.gradle.kts で media-rtc:v0.1.0・wakeword:v0.1.0・kotlinx-coroutines-*:1.11.0 へ切り替えてください。ndk.abiFilters、直接の okhttp / bcprov 依存、interopClasspath タスクは削除してください。
-・app/src/main/java/jp/nuits/echomuse/{ble,protocol,rtc,video,wakeword}、jniLibs、native/、scripts/build_{opus,wakeword}.py、tools/interop/、upstream/、.agents/skills/muse-upstream-sync/、app/src/test/java/jp/nuits/echomuse/protocol/、app/src/test/resources/vectors/、mise.toml を削除し、AndroidAudioEngine.kt からは AndroidPcm24kTrack のみを削除してください。
-・EchoMuseService.kt・CommandPermissions.kt・MediaControls.kt・MainActivity.kt を jp.nuits.muse.* API へ適合させてください。SavedPairing.pairingId、GadgetStateStore.refresh / wake / crashReports、AndroidPcm24kTrack.close()、委譲ラッパー（runtimeSoundPlayer）経由の AndroidSoundPlayer と soundPlayCommand（close() 後も CLOSED で固定せず再生成し、音声通話開始・制御セッション終了・アンペアリング・サービス終了時に停止）、Command / Parameter / JsonType / CommandFailure 契約への移行を行い、device.health を echomuse.health へ改名して DEVICE_GUIDE_MD を 4,096 バイト以内で更新してください。旧 pairing.json 向けの自動補完フォールバックは実装しないでください。
-・CommandPermissions.Pending.retry が設定画面復帰後の CommandFailure（permission_required、unpaired、no_active_media_session、その他）を従来の日本語メッセージにマッピングすることを CommandPermissionsTest.kt で、コマンド登録一覧・CommandFailure 契約・SoundPlayer の close 後復帰を DeviceControlsTest.kt で検証してください。
-・.\\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleRelease を実行し、Release APK 内に arm64-v8a / armeabi-v7a の libmuse_opus.so・libmuse_wakeword.so 計4ファイルが含まれることを確認してください。`
- }
-];
+const unpublished = [];
 
 // 各記事の指示に共通の前提と確認手順を添える。
 export function commitUrl(sha){
