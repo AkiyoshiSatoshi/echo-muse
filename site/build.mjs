@@ -12,8 +12,9 @@ const layout = read('layout.html');
 
 function page(path,title,description,content) {
  const fields = {title:escape(title),description:escape(description),canonical:origin+path,content};
+ const navPath=path.startsWith('/notes/')?'/':path;
  const html = layout.replace(/{{(\w+)}}/g,(_,name)=>fields[name])
-   .replace(`class="navlink" href="${path}"`, `class="navlink" aria-current="page" href="${path}"`);
+   .replace(`class="navlink" href="${navPath}"`, `class="navlink" aria-current="${navPath===path?'page':'location'}" href="${navPath}"`);
  write(path==='/'?'index.html':path.slice(1)+'.html',html);
 }
 
@@ -31,11 +32,13 @@ const entry=n=>`<article class="entry" data-kind="${n.kind}">${thumb(n)}
 
 function article(n){
  const refs=n.commits?.map(sha=>`<a href="${commitUrl(sha)}">${sha.slice(0,7)}</a>`).join('、');
- return `<main id="detail" class="wrap">
+ return `<main id="detail">
+ <div class="paper"><div class="wrap">
  <a class="back" href="/#updates">${icon('arrow')}更新履歴に戻る</a>
  <button class="jump">プロンプトへ ↓</button>
  <div class="headline">${thumb(n)}<div>${meta(n)}<h1 tabindex="-1">${n.title}</h1></div></div>
- <div class="columns">
+ </div></div>
+ <div class="columns wrap">
    <div class="content">${n.body}${refs?`<p class="references">変更の記録（GitHub）　${refs}</p>`:''}</div>
    <section class="prompt" aria-labelledby="promptTitle">
     <div class="bar">
@@ -60,7 +63,7 @@ function article(n){
 // Rebuild the public directory from approved files only, excluding previous articles and drafts.
 rmSync(out, {recursive:true, force:true});
 mkdirSync(new URL('notes/',out),{recursive:true});
-for(const name of ['style.css','site.js','echo-show.svg']){
+for(const name of ['style.css','site.js','morning.webp','afternoon.webp','evening.webp','screen.png','lake.webp']){
  copyFileSync(new URL(name,root),new URL(name,out));
 }
 const filters=[...new Set(notes.map(n=>n.kind))].map(kind=>
