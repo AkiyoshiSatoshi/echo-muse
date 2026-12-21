@@ -139,7 +139,8 @@ function page(path, title, description, content, { cssKeys, jsKey = null }) {
   .replaceAll('{{paperBg}}', paperBg)
   .replaceAll('{{clockBg}}', clockBg);
  const css = minifyCss(rawCss);
- const script = jsKey ? `<script>${minifyJs(jsSections[jsKey])}</script>` : '';
+ const jsKeys = ['auth', ...(jsKey ? [jsKey] : [])];
+ const script = `<script>${jsKeys.map(k => minifyJs(jsSections[k])).join('')}</script>`;
  const symbols = buildSymbols(expanded);
  const fields = { title: escape(title), description: escape(description), canonical: origin + path, css, symbols, content: expanded, script };
  const navPath = path.startsWith('/notes/') ? '/' : path;

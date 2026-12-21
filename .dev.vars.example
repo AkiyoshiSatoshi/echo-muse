@@ -1,0 +1,12 @@
+# Cloudflare Workers local development secrets (.dev.vars)
+# Copy this file to `.dev.vars` for local testing:
+#   wrangler dev --ip 127.0.0.1 --port 8787 --host 127.0.0.1:8787
+# In production, set these with `wrangler secret put <NAME>`.
+
+# X Developer Portal (OAuth 2.0 Confidential Client / Web App)
+# Callback URI: https://echo-muse.dev/auth/x/callback (or http://127.0.0.1:8787/auth/x/callback locally)
+X_CLIENT_ID=your-x-oauth2-client-id
+X_CLIENT_SECRET=your-x-oauth2-client-secret
+
+# Random secret (32+ bytes) used to sign HttpOnly session and OAuth state cookies (HMAC-SHA256)
+SESSION_SECRET=replace-with-random-secret-at-least-32-chars

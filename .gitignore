@@ -10,5 +10,8 @@ local.properties
 /.cache/
 /.playwright-cli/
 /.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 /tools/interop/.venv/
 __pycache__/
