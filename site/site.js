@@ -1,3 +1,82 @@
+// @section auth
+{
+const slot=document.querySelector('[data-auth-slot]');
+const params=new URLSearchParams(location.search);
+const err=params.get('auth_error');
+if(err){
+ const msgs={cancelled:'X でのログインをキャンセルしました。',config_missing:'X 認証の設定が未完了のためログインできません。'};
+ const bar=document.createElement('div');
+ bar.className='auth-banner';
+ bar.setAttribute('role','alert');
+ const wrap=document.createElement('div');
+ wrap.className='wrap';
+ const msg=document.createElement('span');
+ msg.textContent=msgs[err]||'X でのログインに失敗しました。もう一度お試しください。';
+ const close=document.createElement('button');
+ close.type='button';
+ close.textContent='閉じる';
+ close.onclick=()=>bar.remove();
+ wrap.append(msg,close);
+ bar.append(wrap);
+ const header=document.querySelector('header');
+ if(header)header.after(bar);
+ params.delete('auth_error');
+ const q=params.toString();
+ history.replaceState(null,'',location.pathname+(q?'?'+q:'')+location.hash);
+}
+if(slot){
+ const loginLink=slot.querySelector('.auth-btn');
+ if(loginLink){
+  const next=location.pathname+location.search;
+  if(next&&next!=='/')loginLink.href='/auth/x/login?next='+encodeURIComponent(next);
+ }
+ fetch('/api/auth/me',{credentials:'same-origin',headers:{Accept:'application/json'}})
+  .then(r=>r.ok?r.json():null)
+  .then(data=>{
+   if(!data||!data.authenticated||!data.user)return;
+   slot.dataset.authState='in';
+   slot.textContent='';
+   if(data.isAdmin){
+    const admin=document.createElement('a');
+    admin.className='auth-admin';
+    admin.href='/admin';
+    admin.textContent='管理';
+    slot.append(admin);
+   }
+   const user=document.createElement('span');
+   user.className='auth-user';
+   user.title='@'+data.user.username;
+   if(typeof data.user.avatarUrl==='string'&&data.user.avatarUrl.startsWith('https://')){
+    const img=document.createElement('img');
+    img.className='auth-avatar';
+    img.src=data.user.avatarUrl;
+    img.alt='';
+    img.referrerPolicy='no-referrer';
+    user.append(img);
+   }
+   const handle=document.createElement('span');
+   handle.textContent='@'+data.user.username;
+   user.append(handle);
+   const logout=document.createElement('button');
+   logout.type='button';
+   logout.className='auth-logout';
+   logout.textContent='ログアウト';
+   logout.onclick=async()=>{
+    logout.disabled=true;
+    try{
+     const res=await fetch('/auth/logout',{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'}});
+     if(res.ok)location.reload();
+     else logout.disabled=false;
+    }catch{
+     logout.disabled=false;
+    }
+   };
+   slot.append(user,logout);
+  })
+  .catch(()=>{});
+}
+}
+
 // @section home
 {
 const filters=document.querySelector('.filters');

@@ -20,7 +20,7 @@ header{background:#fffdf9}
 header .wrap,nav,.logo,.navlink,.action,footer .wrap,.pages{display:flex;align-items:center}
 header .wrap,footer .wrap{justify-content:space-between}
 header .wrap{height:83px}
-.logo{font:750 24px/1 Arial,sans-serif;letter-spacing:-.9px;gap:10px}
+.logo{font:750 24px/1 Arial,sans-serif;letter-spacing:-.9px;gap:10px;white-space:nowrap}
 .logo svg{color:var(--accent);width:34px;height:34px;stroke-width:3.2}
 nav{gap:30px;font-size:14px;font-weight:600}
 .pages{gap:inherit}
@@ -30,6 +30,22 @@ nav{gap:30px;font-size:14px;font-weight:600}
 .feed{display:flex;align-items:center;gap:7px;color:var(--muted);font-family:Arial,sans-serif}
 .feed .icon{width:16px;height:16px}
 .feed:hover{color:var(--accent)}
+.auth-slot{display:flex;align-items:center;gap:8px}
+.auth-btn,.auth-admin,.auth-logout{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:999px;font-size:13px;font-weight:650;min-height:36px;padding:6px 13px;white-space:nowrap}
+.auth-btn{background:var(--ink);color:#fff}
+.auth-btn:hover{background:var(--accent);color:#fff}
+.auth-btn .icon{width:14px;height:14px}
+.auth-admin{background:var(--pale);color:var(--accent)}
+.auth-admin:hover{background:#d7e6da;color:#104639}
+.auth-user{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink);max-width:140px}
+.auth-user span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.auth-avatar{width:24px;height:24px;border-radius:50%;object-fit:cover;flex:none;border:1px solid var(--line)}
+.auth-logout{color:var(--muted);padding:6px 10px;border:1px solid var(--line)}
+.auth-logout:hover{color:var(--accent);border-color:var(--accent)}
+.auth-banner{background:#faefdb;color:#614017;border-bottom:1px solid #ead8b8;font-size:13px}
+.auth-banner .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
+.auth-banner button{color:#614017;font-weight:700;padding:4px 8px;border-radius:6px;white-space:nowrap}
+.auth-banner button:hover{background:#f2dfb9}
 .eyebrow{display:flex;align-items:center;gap:14px;font:700 12px/1.4 Arial,sans-serif;letter-spacing:.19em;color:var(--accent);margin-bottom:17px}
 .eyebrow:before{content:"";width:40px;height:1px;background:currentColor}
 h2{font-size:clamp(26px,2.35vw,34px);letter-spacing:-.04em;line-height:1.4}
@@ -41,9 +57,11 @@ footer span{margin-right:auto}
 @media(max-width:1000px){.wrap{width:90%}nav{gap:18px}}
 @media(max-width:800px){.logo{font-size:20px}.logo svg{width:30px}}
 @media(max-width:760px){
- header .wrap{display:grid;grid-template-columns:1fr auto auto;height:auto;gap:0 15px;padding-top:11px}
+ header .wrap{display:grid;grid-template-columns:1fr auto auto auto;height:auto;gap:0 12px;padding-top:11px}
+ header .wrap:has([data-auth-state="in"]){grid-template-columns:1fr auto auto}
  nav{display:contents}
  .pages{grid-column:1/-1;grid-row:2;justify-content:center;gap:min(4vw,28px);padding:11px 0 15px;font-size:13px}
+ .auth-slot[data-auth-state="in"]{grid-column:1/-1;grid-row:3;justify-content:flex-end;padding:8px 0 12px;border-top:1px solid var(--line)}
  footer .wrap{gap:12px 20px}
  footer span{width:100%}
 }
@@ -53,6 +71,10 @@ footer span{margin-right:auto}
  .gh span{display:none}
  .gh .icon{width:21px;height:21px}
  .feed{font-size:13px;gap:5px}
+ .auth-slot{gap:8px}
+ .auth-btn,.auth-admin,.auth-logout{font-size:12px;padding:5px 11px;min-height:34px}
+ .auth-user{max-width:140px;font-size:12px}
+ .auth-avatar{width:20px;height:20px}
  .logo{font-size:18px;gap:6px}
  .logo svg{width:27px}
  h2{font-size:21px}
