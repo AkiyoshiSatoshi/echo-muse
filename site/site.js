@@ -36,30 +36,61 @@ if(slot){
    if(!data||!data.authenticated||!data.user)return;
    slot.dataset.authState='in';
    slot.textContent='';
-   if(data.isAdmin){
-    const admin=document.createElement('a');
-    admin.className='auth-admin';
-    admin.href='/admin';
-    admin.textContent='管理';
-    slot.append(admin);
-   }
-   const user=document.createElement('span');
-   user.className='auth-user';
-   user.title='@'+data.user.username;
+   const trigger=document.createElement('button');
+   trigger.type='button';
+   trigger.className='auth-trigger';
+   trigger.setAttribute('aria-haspopup','menu');
+   trigger.setAttribute('aria-expanded','false');
+   trigger.setAttribute('aria-label','アカウントメニュー (@'+data.user.username+')');
+   trigger.title='@'+data.user.username;
    if(typeof data.user.avatarUrl==='string'&&data.user.avatarUrl.startsWith('https://')){
     const img=document.createElement('img');
     img.className='auth-avatar';
     img.src=data.user.avatarUrl;
     img.alt='';
     img.referrerPolicy='no-referrer';
-    user.append(img);
+    trigger.append(img);
+   }else{
+    const initial=document.createElement('span');
+    initial.className='auth-initial';
+    initial.setAttribute('aria-hidden','true');
+    initial.textContent=(data.user.username||'?').slice(0,1).toUpperCase();
+    trigger.append(initial);
    }
-   const handle=document.createElement('span');
+   const menu=document.createElement('div');
+   menu.className='auth-menu';
+   menu.setAttribute('role','menu');
+   menu.hidden=true;
+   const head=document.createElement('div');
+   head.className='auth-menu-head';
+   const nameRow=document.createElement('div');
+   nameRow.className='auth-menu-name';
+   const nameText=document.createElement('span');
+   nameText.textContent=data.user.name||data.user.username;
+   nameRow.append(nameText);
+   if(data.isAdmin){
+    const badge=document.createElement('span');
+    badge.className='auth-badge';
+    badge.textContent='管理者';
+    nameRow.append(badge);
+   }
+   const handle=document.createElement('div');
+   handle.className='auth-menu-handle';
    handle.textContent='@'+data.user.username;
-   user.append(handle);
+   head.append(nameRow,handle);
+   menu.append(head);
+   if(data.isAdmin){
+    const admin=document.createElement('a');
+    admin.className='auth-item';
+    admin.setAttribute('role','menuitem');
+    admin.href='/admin';
+    admin.textContent='管理画面';
+    menu.append(admin);
+   }
    const logout=document.createElement('button');
    logout.type='button';
-   logout.className='auth-logout';
+   logout.className='auth-item auth-item-logout';
+   logout.setAttribute('role','menuitem');
    logout.textContent='ログアウト';
    logout.onclick=async()=>{
     logout.disabled=true;
@@ -71,7 +102,25 @@ if(slot){
      logout.disabled=false;
     }
    };
-   slot.append(user,logout);
+   menu.append(logout);
+   const setOpen=open=>{
+    menu.hidden=!open;
+    trigger.setAttribute('aria-expanded',String(open));
+   };
+   trigger.onclick=e=>{
+    e.stopPropagation();
+    setOpen(menu.hidden);
+   };
+   document.addEventListener('click',e=>{
+    if(!menu.hidden&&!slot.contains(e.target))setOpen(false);
+   });
+   document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!menu.hidden){
+     setOpen(false);
+     trigger.focus();
+    }
+   });
+   slot.append(trigger,menu);
   })
   .catch(()=>{});
 }
