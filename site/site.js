@@ -285,22 +285,21 @@ const observer=new IntersectionObserver(entries=>{
 },{rootMargin:'500px'});
 function filterPosts(){
  const query=search.value.trim().toLowerCase();
- for(const section of list.children){
-  let count=0;
-  for(const article of section.querySelectorAll('article')){
-   article.hidden=!article.dataset.search.includes(query);
-   if(!article.hidden)count++;
-  }
-  section.querySelector('.count').textContent=count;
-  const empty=section.querySelector('.empty');
-  empty.hidden=count>0;
-  empty.textContent=query?'一致する投稿はありません。':'まだ投稿がありません。';
+ let count=0;
+ for(const article of list.children){
+  article.hidden=!article.dataset.search.includes(query);
+  if(!article.hidden)count++;
  }
+ $('.count').textContent=count+'件';
+ const empty=$('.empty');
+ empty.hidden=count>0;
+ empty.textContent=query?'一致する投稿はありません。':'まだ投稿がありません。';
 }
-function showPost(post){
+function createPost(post){
  const article=$('#post').content.firstElementChild.cloneNode(true);
+ article.className=post.own?'own':'shared';
  const text=post.comment||'@'+post.author+' さんの投稿';
- article.querySelector('.info span').textContent=(post.own?'本人のひとこと':'紹介コメント')+' · @'+post.postedBy;
+ article.querySelector('.info span').textContent=names[article.className]+' · @'+post.postedBy+(post.own?'':' さんが紹介');
  article.querySelector('.open').href='https://x.com/'+post.author+'/status/'+post.id;
  article.querySelector('.note p').textContent=text;
  article.dataset.search=('@'+post.author+' @'+post.postedBy+' '+text).toLowerCase();
@@ -323,23 +322,12 @@ function showPost(post){
    notice.scrollIntoView();
   }
  };
- $(post.own?'.own h3':'.shared h3').after(article);
  observer.observe(slot);
-}
-const icons={
- own:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
- shared:'<path d="M9 14l6-6m-4-2 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/>',
-};
-for(const key in names){
- const section=document.createElement('section');
- section.className=key;
- section.innerHTML='<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">'+icons[key]+'</svg>'+names[key]+'<span class="count" aria-live="polite"></span><button class="jump">'+(key==='own'?'第三者を先に表示':'本人を先に表示')+'</button></h3><p class="empty" hidden></p>';
- section.querySelector('.jump').onclick=()=>list.classList.toggle('reverse');
- list.append(section);
+ return article;
 }
 search.oninput=filterPosts;
 request('').then(posts=>{
- for(const post of posts.reverse())showPost(post);
+ for(const post of posts)list.append(createPost(post));
  filterPosts();
  $('#add').disabled=false;
  notice.textContent='';
@@ -394,8 +382,7 @@ form.onsubmit=async event=>{
   const post=await send('',{url:urlInput.value,comment:form.elements.comment.value});
   dialog.close();
   search.value='';
-  showPost(post);
-  list.classList.toggle('reverse',!post.own);
+  list.prepend(createPost(post));
   filterPosts();
   notice.textContent='投稿しました。';
   window.scrollTo(0,0);
