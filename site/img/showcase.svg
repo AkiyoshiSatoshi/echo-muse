@@ -1,0 +1,20 @@
+<svg viewBox="0 0 360 190" fill="none" aria-hidden="true">
+ <ellipse cx="181" cy="167" rx="163" ry="12" fill="#7d6138" opacity=".12"/>
+ <circle cx="200" cy="90" r="81" fill="#f7d7a0"/>
+ <g stroke="#26483f" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
+  <g transform="rotate(10 244 91)">
+   <rect x="175" y="28" width="140" height="120" rx="10" fill="#fff9e9"/>
+   <rect x="186" y="39" width="118" height="83" rx="4" fill="#e6eee0"/>
+   <circle cx="269" cy="65" r="13" fill="#efbc68" stroke="none"/>
+   <path d="M188 93q25-20 52-1t62-6v33H188Z" fill="#c4d8be" stroke="none"/>
+   <path d="M188 104q32 10 64-4t50-3v23H188Z" fill="#85a894" stroke="none"/>
+  </g>
+  <rect x="43" y="65" width="169" height="103" rx="14" fill="#284a42"/>
+  <rect x="52" y="74" width="151" height="85" rx="7" fill="#fffaf1"/>
+  <path d="M107 112v10m10-20v30m10-36v42m10-36v30m10-20v10" stroke-width="5" stroke="#39705f"/>
+  <path d="M73 17q2 18 18 21-16 2-18 20-3-18-19-20 16-3 19-21Z" fill="#efbc68"/>
+  <path d="M103 14v12m-6-6h12"/>
+  <rect x="225" y="111" width="100" height="56" rx="17" fill="#fffaf1"/>
+  <path d="M266 127v24l20-12Z" fill="#39705f"/>
+ </g>
+</svg>
