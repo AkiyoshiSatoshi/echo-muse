@@ -36,7 +36,10 @@ if(slot){
    if(!data||!data.authenticated||!data.user)return;
    slot.dataset.authState='in';
    const add=document.querySelector('#add');
-   if(add)add.hidden=false;
+   if(add){
+    document.querySelector('#join').hidden=true;
+    add.hidden=false;
+   }
    slot.textContent='';
    const trigger=document.createElement('button');
    trigger.type='button';
@@ -320,7 +323,7 @@ function showPost(post){
    notice.scrollIntoView();
   }
  };
- $(post.own?'.own h2':'.shared h2').after(article);
+ $(post.own?'.own h3':'.shared h3').after(article);
  observer.observe(slot);
 }
 const icons={
@@ -330,7 +333,7 @@ const icons={
 for(const key in names){
  const section=document.createElement('section');
  section.className=key;
- section.innerHTML='<h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">'+icons[key]+'</svg>'+names[key]+'<span class="count" aria-live="polite"></span><button class="jump">'+(key==='own'?'第三者を先に表示':'本人を先に表示')+'</button></h2><p class="empty" hidden></p>';
+ section.innerHTML='<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">'+icons[key]+'</svg>'+names[key]+'<span class="count" aria-live="polite"></span><button class="jump">'+(key==='own'?'第三者を先に表示':'本人を先に表示')+'</button></h3><p class="empty" hidden></p>';
  section.querySelector('.jump').onclick=()=>list.classList.toggle('reverse');
  list.append(section);
 }
@@ -339,7 +342,7 @@ request('').then(posts=>{
  for(const post of posts.reverse())showPost(post);
  filterPosts();
  $('#add').disabled=false;
- notice.textContent=posts.length?'':'Xの投稿URLを貼り付けて、'+(board==='showcase'?'作例':'使い方のコツ')+'を共有できます。';
+ notice.textContent='';
 }).catch(()=>{notice.textContent='投稿を取得できませんでした。ページを再読み込みしてください。';});
 
 let timer;

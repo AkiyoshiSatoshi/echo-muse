@@ -1,13 +1,27 @@
-<main class="wrap" data-board="{{key}}">
- <div class="hero">
-  <div><div class="eyebrow">COMMUNITY {{label}}</div><h1>みんなの{{category}}</h1></div>
-  <label class="search">
-   <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-   <input id="search" type="search" aria-label="投稿者のアカウント・コメントで絞り込み" placeholder="アカウント・コメントで絞り込み" aria-controls="list">
-  </label>
+<main data-board="{{key}}">
+ <div class="paper">
+  <div class="wrap board-head">
+   <div>
+    <div class="eyebrow">{{label}}</div>
+    <h1>みんなの{{category}}</h1>
+    <p>{{description}}</p>
+    <button class="primary" id="add" hidden disabled aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{category}}を投稿する</button>
+    <a class="primary" id="join" href="/auth/x/login?next=%2F{{key}}">Xでログインして投稿する<span aria-hidden="true">→</span></a>
+   </div>
+   {{art}}
+  </div>
  </div>
- <p role="status" id="notice">投稿を読み込んでいます…</p>
- <div id="list" class="columns"></div>
+ <div class="wrap board-body">
+  <div class="toolbar">
+   <h2>投稿一覧</h2>
+   <label class="search">
+    <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <input id="search" type="search" aria-label="投稿者のアカウント・コメントで絞り込み" placeholder="アカウント・コメントで絞り込み" aria-controls="list">
+   </label>
+  </div>
+  <p role="status" id="notice">投稿を読み込んでいます…</p>
+  <div id="list" class="columns"></div>
+ </div>
 </main>
 <dialog aria-labelledby="title">
  <form>
