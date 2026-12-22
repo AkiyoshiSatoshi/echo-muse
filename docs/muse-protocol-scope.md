@@ -6,7 +6,7 @@ Meta の `muse-gadget-sdk` に対する仕様追随、公式テストベクタ�
 ## 対象
 
 - 通信・認証（Noise XX、Protobuf、BLE Community Pairing v5、VM 選択、Device API、Link、クラッシュレポート送信）、音声・映像通話（24kHz PCM・Opus・ICE-lite STUN・SRTP/SRTCP・MediaCodec H.264 デコード）、アバター同期、効果音再生（`sound.play`）、ウェイクワード推論は `muse-gadget-android` の公開 API を利用する。
-- チャット本文の抽出、汎用的な端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。Echo Muse は `echomuse.health`、`display.card`、`sound.play`、`device.guide` と以下の端末操作コマンドを公開する（`device.*` は SDK 予約接頭辞のため `device.health` は `echomuse.health` に改名した）。
+- チャット本文の抽出、汎用的な端末の遠隔操作、Wi-Fi 設定、他機種のファームウェアは対象外。Echo Muse は `echomuse.health`（利用中の `muse-gadget-android` タグを返す `sdk_version` を含む）、`display.card`、`sound.play`、`device.guide` と以下の端末操作コマンドを公開する（`device.*` は SDK 予約接頭辞のため `device.health` は `echomuse.health` に改名した）。
 - `SavedPairing` は `pairing_id` フィールドを必須とする。`pairing_id` を持たない旧形式の `pairing.json` は読み込まれないため、更新後は再ペアリングが必要。
 
 ## 効果音・通知音の再生（`sound.play`）

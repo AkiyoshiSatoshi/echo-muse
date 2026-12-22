@@ -44,6 +44,7 @@ class DeviceControlsTest {
         val description = EchoMuseRuntime.buildDeviceDescription("test")
         assertTrue(description.guide.toByteArray(Charsets.UTF_8).size in 1..4096)
         assertTrue(description.guide.contains("echomuse.health"))
+        assertTrue(description.guide.contains("sdk_version"))
         assertTrue(description.guide.contains("sound.play"))
 
         val names = dummyCommands().map { it.name }.toSet()
@@ -93,6 +94,17 @@ class DeviceControlsTest {
     @Test fun rejectsLegacyDeviceHealthCommandName() {
         val failure = expectFailure { EchoMuseRuntime.executeDeviceCommand("device.health", JSONObject()) }
         assertEquals("unsupported", failure.code)
+    }
+
+    @Test fun healthReportsValidSdkVersionTag() {
+        val health = EchoMuseRuntime.executeDeviceCommand("echomuse.health", JSONObject())
+        val sdkVersion = health.getString("sdk_version")
+        assertTrue("Expected v-prefixed SemVer tag, got $sdkVersion", Regex("^v\\d+\\.\\d+\\.\\d+$").matches(sdkVersion))
+        assertTrue(health.has("uptime_seconds"))
+        assertTrue(health.has("jvm_used_mb"))
+        assertTrue(health.has("wake_word_enabled"))
+        assertTrue(health.has("wake_listening_active"))
+        assertTrue(health.has("hardware_mic_muted"))
     }
 
     @Test fun roundsToNearestDeviceStep() {
