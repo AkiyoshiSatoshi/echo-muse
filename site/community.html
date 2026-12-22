@@ -13,13 +13,14 @@
  </div>
  <div class="wrap board-body">
   <div class="toolbar">
-   <h2>投稿一覧</h2>
+   <h2>投稿一覧<span class="count" aria-live="polite"></span></h2>
    <label class="search">
     <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
     <input id="search" type="search" aria-label="投稿者のアカウント・コメントで絞り込み" placeholder="アカウント・コメントで絞り込み" aria-controls="list">
    </label>
   </div>
   <p role="status" id="notice">投稿を読み込んでいます…</p>
+  <p class="empty" hidden></p>
   <div id="list" class="columns"></div>
  </div>
 </main>
