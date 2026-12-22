@@ -133,7 +133,7 @@ function expandPictures(html) {
  return html.replace(/{{picture:(\w+):(\w+)(?::(lazy))?}}/g, (_, scene, sizeKey, lazy) => pictureTag(scene, sizeKey, Boolean(lazy)));
 }
 
-function page(path, title, description, content, { cssKeys, jsKey = null }) {
+function page(path, title, description, content, { cssKeys, jsKey = null, category }) {
  const expanded = expandPictures(content);
  const rawCss = cssKeys.map(k => cssSections[k]).join('\n')
   .replaceAll('{{paperBg}}', paperBg)
@@ -142,7 +142,8 @@ function page(path, title, description, content, { cssKeys, jsKey = null }) {
  const jsKeys = ['auth', ...(jsKey ? [jsKey] : [])];
  const script = `<script>${jsKeys.map(k => minifyJs(jsSections[k])).join('')}</script>`;
  const symbols = buildSymbols(expanded);
- const fields = { title: escape(title), description: escape(description), canonical: origin + path, css, symbols, content: expanded, script };
+ const postButton = category ? `<button class="primary" id="add" hidden disabled aria-label="${category}を投稿する" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="long">${category}を投稿する</span><span class="short">投稿する</span></button>` : '';
+ const fields = { postButton, title: escape(title), description: escape(description), canonical: origin + path, css, symbols, content: expanded, script };
  const navPath = path.startsWith('/notes/') ? '/' : path;
  const html = layout.replace(/{{(\w+)}}/g, (_, name) => fields[name])
   .replace(`class="navlink" href="${navPath}"`, `class="navlink" aria-current="${navPath === path ? 'page' : 'location'}" href="${navPath}"`);
@@ -207,6 +208,16 @@ page('/about', 'Echo Museとは？ | Echo Muse 開発ノート', 'Echo Show 5 �
 page('/devices', '使える機種 | Echo Muse 開発ノート', 'Echo Muse の動作確認済み機種、OS を入れ替えられる候補、標準の Fire OS のまま使える可能性をまとめています。', read('devices.html'), {
  cssKeys: ['common', 'paper', 'devices'],
 });
+for (const [key, category, label, description, hint] of [
+ ['showcase', '作例', 'SHOWCASE', 'Echo Muse を使った作品や利用シーンを、Xの投稿で共有できます。', '作例の見どころ'],
+ ['howto', 'HOW TO', 'GUIDES', 'Echo Muse の導入手順や使い方のコツを、Xの投稿で共有できます。', '手順やコツをひとこと'],
+]) {
+ const content = read('community.html').replaceAll('{{category}}', category)
+  .replace('{{label}}', label).replace('{{hint}}', hint).replace('{{key}}', key);
+ page('/' + key, 'みんなの' + category + ' | Echo Muse', description, content, {
+  cssKeys: ['common', 'community'], jsKey: 'community', category,
+ });
+}
 for (const n of notes) {
  page('/notes/' + n.id, n.title + ' | Echo Muse 開発ノート', n.summary, article(n), {
   cssKeys: ['common', 'paper', 'note-shared', 'detail'],

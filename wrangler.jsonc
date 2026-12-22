@@ -1,7 +1,11 @@
 {
   "name": "echo-muse",
   "compatibility_date": "2026-12-16",
-  "main": "./worker/index.mjs",
+  "main": "./worker/entry.mjs",
+  "durable_objects": {
+    "bindings": [{ "name": "COMMUNITY", "class_name": "CommunityBoard" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CommunityBoard"] }],
   "workers_dev": false,
   "preview_urls": false,
   "routes": [

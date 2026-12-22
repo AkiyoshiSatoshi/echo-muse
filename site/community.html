@@ -1,0 +1,34 @@
+<main class="wrap" data-board="{{key}}">
+ <div class="hero">
+  <div><div class="eyebrow">COMMUNITY {{label}}</div><h1>みんなの{{category}}</h1></div>
+  <label class="search">
+   <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+   <input id="search" type="search" aria-label="投稿者のアカウント・コメントで絞り込み" placeholder="アカウント・コメントで絞り込み" aria-controls="list">
+  </label>
+ </div>
+ <p role="status" id="notice">投稿を読み込んでいます…</p>
+ <div id="list" class="columns"></div>
+</main>
+<dialog aria-labelledby="title">
+ <form>
+  <div class="row head"><h2 id="title">{{category}}を投稿する</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+  <div class="fields">
+   <label>Xの投稿URL<input name="url" type="url" required maxlength="2048" title="https://x.com/ユーザー名/status/数字 の形式で入力してください" placeholder="https://x.com/ユーザー名/status/…" autofocus></label>
+   <label>ひとことコメント <span>（任意）</span><input name="comment" maxlength="280" placeholder="{{hint}}"></label>
+   <div class="row preview-title"><strong>プレビュー</strong><b id="group" hidden></b></div>
+   <p role="status" id="status"></p>
+   <div id="preview"></div>
+  </div>
+  <div class="row actions"><p>アカウント名とコメントが<br>このサイトに公開されます。</p><div class="buttons"><button type="button" class="cancel">キャンセル</button><button class="primary submit" disabled>投稿する</button></div></div>
+ </form>
+</dialog>
+<template id="post">
+ <article>
+  <div class="note">
+   <div class="info"><span></span><a class="open" target="_blank" rel="noopener noreferrer">Xで開く ↗</a></div>
+   <p></p>
+  </div>
+  <div class="post"></div>
+  <button class="remove" hidden>掲載を取り消す</button>
+ </article>
+</template>
