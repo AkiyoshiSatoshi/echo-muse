@@ -226,3 +226,25 @@ Echo Show 5 を、Alexa の代わりに Muse が常駐する専用スマート�
 - SDK（muse-gadget-android v0.1.0）に `sendChat` / `chat` / `streamTts` があることを確認済み。echo-muse ではまだ使っていないため、実機での検証が必要
 - タイマーと共通のスケジューラー（AlarmManager + 永続化）の上に「定時ルーチン」として実装する。将来、天気・予定・ゴミ出しなどを加えられる
 - 未決: 曜日、件数とジャンル、音量、停止方法、天気・予定を一緒に読むか
+
+### Muse 経由での定時ルーチン管理（2026-12-23 検討）
+- **可能**。端末に `routine.add` / `routine.list` / `routine.update` / `routine.remove` コマンドを公開し、Muse が会話から呼び出す（家電操作の `home.*` と同じ仕組み）
+  - 例:「平日の朝 7 時に天気と今日の予定を教えて」→ Muse が内容を確認してから `routine.add` を呼ぶ
+- ルーチンのデータ（端末の `files/routines.json` に保存）
+
+  | 項目 | 例 |
+  |---|---|
+  | `name` | 朝のニュース |
+  | `time` | `06:00` |
+  | `days` | `mon,tue,wed,thu,fri` または `daily` |
+  | `type` | `ask_muse`（Muse に依頼して読み上げ）／ `home_scene` / `home_control`（家電）／ `chime`（音だけ） |
+  | `prompt` / `scene` など | 「今日の主要ニュースを 3 件、各 2〜3 文で」 |
+  | `volume` | 30（省略時は現在の音量） |
+  | `enabled` | true |
+
+- 安全策
+  - 登録の前に Muse が内容を読み上げて確認する（`device.guide` で指示）
+  - 上限は 20 件、同じ時刻に重複させない
+  - 端末の画面でもルーチンの一覧・オンオフ・削除ができる
+  - 停電などで時刻を過ぎた場合、15 分以上遅れたら実行しない
+  - 家電操作のルーチンは、作成・実行時に画面へ表示する
