@@ -35,6 +35,8 @@ if(slot){
   .then(data=>{
    if(!data||!data.authenticated||!data.user)return;
    slot.dataset.authState='in';
+   const add=document.querySelector('#add');
+   if(add)add.hidden=false;
    slot.textContent='';
    const trigger=document.createElement('button');
    trigger.type='button';
@@ -220,4 +222,185 @@ copy.addEventListener('click',async()=>{
  }
  setTimeout(()=>label.textContent='相談文をコピー',3200);
 });
+}
+
+
+// @section community
+{
+const $=s=>document.querySelector(s);
+const board=$('[data-board]').dataset.board;
+const api='/api/community/'+board;
+const list=$('#list');
+const search=$('#search');
+const notice=$('#notice');
+const dialog=$('dialog');
+const form=$('form');
+const urlInput=form.elements.url;
+const preview=$('#preview');
+const statusText=$('#status');
+const group=$('#group');
+const submit=$('.submit');
+const names={own:'本人の投稿',shared:'第三者の投稿'};
+const messages={
+ unauthorized:'ログインの有効期限が切れました。再度ログインしてください。',
+ invalid_request:'Xの投稿を開き、共有メニューからコピーしたURLを入力してください。',
+ duplicate:'この投稿はすでに掲載されています。',
+ not_public:'投稿を確認できません。URLと公開範囲をご確認ください。',
+ x_unavailable:'Xに接続できません。しばらくしてからお試しください。',
+};
+async function request(path,options){
+ const response=await fetch(api+path,options);
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error);
+ return data;
+}
+function send(path,body){
+ return request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+}
+let widgets;
+async function embed(slot,id){
+ if(!widgets){
+  widgets=new Promise((resolve,reject)=>{
+   const script=document.createElement('script');
+   script.src='https://platform.x.com/widgets.js';
+  script.onload=()=>window.twttr?.ready ? window.twttr.ready(resolve) : reject();
+   script.onerror=reject;
+   document.head.append(script);
+  });
+ }
+ const x=await widgets;
+ if(slot.isConnected)return x.widgets.createTweet(id,slot,{lang:'ja',dnt:true,align:'center'});
+}
+const observer=new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries){
+  if(!isIntersecting)continue;
+  observer.unobserve(target);
+  embed(target,target.dataset.id).catch(()=>null).then(tweet=>{
+   if(!tweet)target.textContent='Xの投稿を表示できません。';
+  });
+ }
+},{rootMargin:'500px'});
+function filterPosts(){
+ const query=search.value.trim().toLowerCase();
+ for(const section of list.children){
+  let count=0;
+  for(const article of section.querySelectorAll('article')){
+   article.hidden=!article.dataset.search.includes(query);
+   if(!article.hidden)count++;
+  }
+  section.querySelector('.count').textContent=count;
+  const empty=section.querySelector('.empty');
+  empty.hidden=count>0;
+  empty.textContent=query?'一致する投稿はありません。':'まだ投稿がありません。';
+ }
+}
+function showPost(post){
+ const article=$('#post').content.firstElementChild.cloneNode(true);
+ const text=post.comment||'@'+post.author+' さんの投稿';
+ article.querySelector('.info span').textContent=(post.own?'本人のひとこと':'紹介コメント')+' · @'+post.postedBy;
+ article.querySelector('.open').href='https://x.com/'+post.author+'/status/'+post.id;
+ article.querySelector('.note p').textContent=text;
+ article.dataset.search=('@'+post.author+' @'+post.postedBy+' '+text).toLowerCase();
+ const slot=article.querySelector('.post');
+ slot.dataset.id=post.id;
+ const remove=article.querySelector('.remove');
+ remove.hidden=!post.canDelete;
+ remove.onclick=async()=>{
+  if(!confirm('このサイトへの掲載を取り消しますか？ Xの投稿は残ります。'))return;
+  remove.disabled=true;
+  try{
+   await request('/'+post.id,{method:'DELETE'});
+   observer.unobserve(slot);
+   article.remove();
+   filterPosts();
+   notice.textContent='掲載を取り消しました。';
+  }catch(err){
+   remove.disabled=false;
+   notice.textContent=messages[err.message]||'掲載を取り消せませんでした。';
+   notice.scrollIntoView();
+  }
+ };
+ $(post.own?'.own h2':'.shared h2').after(article);
+ observer.observe(slot);
+}
+const icons={
+ own:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
+ shared:'<path d="M9 14l6-6m-4-2 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/>',
+};
+for(const key in names){
+ const section=document.createElement('section');
+ section.className=key;
+ section.innerHTML='<h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">'+icons[key]+'</svg>'+names[key]+'<span class="count" aria-live="polite"></span><button class="jump">'+(key==='own'?'第三者を先に表示':'本人を先に表示')+'</button></h2><p class="empty" hidden></p>';
+ section.querySelector('.jump').onclick=()=>list.classList.toggle('reverse');
+ list.append(section);
+}
+search.oninput=filterPosts;
+request('').then(posts=>{
+ for(const post of posts.reverse())showPost(post);
+ filterPosts();
+ $('#add').disabled=false;
+ notice.textContent=posts.length?'':'Xの投稿URLを貼り付けて、'+(board==='showcase'?'作例':'使い方のコツ')+'を共有できます。';
+}).catch(()=>{notice.textContent='投稿を取得できませんでした。ページを再読み込みしてください。';});
+
+let timer;
+function updatePreview(){
+ clearTimeout(timer);
+ preview.replaceChildren();
+ group.hidden=true;
+ submit.disabled=true;
+ statusText.textContent='Xの投稿URLを入力すると、ここに投稿が表示されます。';
+ if(!urlInput.value)return;
+ if(!urlInput.validity.valid){statusText.textContent=messages.invalid_request;return;}
+ const slot=document.createElement('div');
+ slot.className='post';
+ preview.append(slot);
+ statusText.textContent='投稿を読み込んでいます…';
+ timer=setTimeout(async()=>{
+  try{
+   const post=await send('/preview',{url:urlInput.value});
+   if(!slot.isConnected)return;
+   group.className=post.own?'own':'shared';
+   group.textContent=names[group.className];
+   group.hidden=false;
+   const tweet=await embed(slot,post.id);
+   if(!slot.isConnected)return;
+   if(!tweet)throw new Error('not_public');
+   statusText.textContent='';
+   submit.disabled=false;
+  }catch(err){
+   if(slot.isConnected)statusText.textContent=messages[err.message]||messages.x_unavailable;
+  }
+ },300);
+}
+urlInput.oninput=updatePreview;
+$('#add').onclick=()=>{updatePreview();dialog.showModal();};
+$('.close').onclick=$('.cancel').onclick=()=>dialog.close();
+dialog.onclose=()=>{
+ clearTimeout(timer);
+ preview.replaceChildren();
+ form.reset();
+ $('.fields').scrollTop=0;
+};
+dialog.oncancel=e=>{if(form.inert)e.preventDefault();};
+form.onsubmit=async event=>{
+ event.preventDefault();
+ if(submit.disabled)return;
+ form.inert=true;
+ statusText.textContent='投稿しています…';
+ try{
+  const post=await send('',{url:urlInput.value,comment:form.elements.comment.value});
+  dialog.close();
+  search.value='';
+  showPost(post);
+  list.classList.toggle('reverse',!post.own);
+  filterPosts();
+  notice.textContent='投稿しました。';
+  window.scrollTo(0,0);
+ }catch(err){
+  statusText.textContent=messages[err.message]||'投稿できませんでした。しばらくしてからお試しください。';
+  statusText.scrollIntoView({block:'nearest'});
+ }finally{
+  form.inert=false;
+ }
+};
 }

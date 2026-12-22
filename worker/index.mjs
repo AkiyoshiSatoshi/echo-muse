@@ -6,6 +6,7 @@ import {
   startXLogin,
 } from './auth.mjs';
 import { renderAdminDashboard, renderAdminForbidden } from './admin-page.mjs';
+import { handleCommunity } from './community.mjs';
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -43,6 +44,11 @@ export function createWorkerHandler({ fetchImpl = fetch } = {}) {
   return async function handleRequest(request, env) {
     const url = new URL(request.url);
     const { pathname } = url;
+
+    const board = pathname.match(/^\/api\/community\/(showcase|howto)(?:\/(preview|[0-9]{1,20}))?$/);
+    if (board) {
+      return handleCommunity(request, env, board[1], board[2], fetchImpl);
+    }
 
     if (pathname === '/auth/x/login') {
       if (request.method !== 'GET') return methodNotAllowed(['GET']);

@@ -28,8 +28,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-      - name: Run Worker auth tests
-        run: node --test worker/auth.test.mjs
+      - name: Run Worker tests
+        run: node --test worker/*.test.mjs
       - name: Build static HTML, RSS and JSON
         run: node site/build.mjs
       - name: Install Wrangler
