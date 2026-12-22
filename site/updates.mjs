@@ -7,7 +7,10 @@ export const updates = [
  {
  id:'muse-gadget-android-sdk',
  date:'2026-12-22T06:28:05+09:00',
- commits:['7d87cbcf364b1510db5992eb80c63ab96cba0765'],
+ commits:[
+  '7d87cbcf364b1510db5992eb80c63ab96cba0765',
+  '447781e1d2dffd34833b582a90a97f4d11cd53b2'
+ ],
  picture:'#blocks',
  kind:'改善',
  title:'Muse との通信部分を共通配布にし、手元の更新を手軽に',
@@ -16,19 +19,24 @@ export const updates = [
  <p>今回から、Muse との接続・通話・「Hey Muse」の呼びかけ検知といった通信プログラムの開発と検証は Echo Muse 側でまとめて請け負い、完成した部品として配布する形に切り替えました。</p>
  <h2>手間をかけずに最新の Muse へ対応</h2>
  <p>一度この変更を取り込んでおけば、今後 Muse 側の変更への対応が必要になったときや新しい機能を取り入れたいときも、手元の AI に複雑な開発や手直しをさせる必要はありません。配布された新しい部品の番号に切り替えるだけで、手軽に更新できます。画面のデザインや独自の機能など、自分の作りたいことだけに集中できます。</p>
+ <h2>大事な更新が出たときだけ Muse がお知らせ</h2>
+ <p>セキュリティに関わる修正や、そのまま使い続けるとつながりにくくなる変更が出たときだけ、Muse から更新のお知らせを受け取れるようにしました。普段の細かな改善のたびに通知が届くことはありません。</p>
+ <p>この記事の「AI用プロンプト」をお使いの AI に貼り付けて反映すると、最後に <a href="https://muse.ai/" target="_blank" rel="noopener">muse.ai</a> へ送る案内文が表示されます。一度だけ Muse に伝えておけば、あとは毎日自動でチェックしてくれます。</p>
  <h2>そのほかの改善とご注意</h2>
  <p>Muse が用意した短い効果音や通知音を Echo のスピーカーから鳴らせるようになりました。また、一般的な Android タブレットやスマートフォン向けの部品も同梱しています。</p>
  <blockquote><strong>更新するときの注意</strong>
  <p>古いバージョンから更新したあと画面に「未ペアリング」と出た場合は、スマートフォンの Muse アプリからもう一度ペアリングし直してください。</p></blockquote>
  <h2>動作確認の範囲</h2>
- <p>Echo Show 5（第2世代 / LineageOS 18.1）実機で、ペアリング、「Hey Muse」の呼びかけとミュート切り替え、音声通話、効果音の再生、音量や音楽などの音声操作が動くことを確認済みです。Echo Show 5 以外の端末での実機動作は未確認です。</p>`,
- task:`Echo Muse の通信・通話・ウェイクワード実装を JitPack の muse-gadget-android（v0.1.0）へ移行し、sound.play と両 ABI 同梱に対応してください。手元で加えている UI・キャラクター演出・独自コマンド等のカスタマイズは維持してください。
-・settings.gradle.kts に com.github.nuitsjp.muse-gadget-android グループ限定の JitPack リポジトリを追加し、app/build.gradle.kts で media-rtc:v0.1.0・wakeword:v0.1.0・kotlinx-coroutines-*:1.11.0 へ切り替えてください。ndk.abiFilters、直接の okhttp / bcprov 依存、interopClasspath タスクは削除してください。
+ <p>Echo Show 5（第2世代 / LineageOS 18.1）実機で、ペアリング、「Hey Muse」の呼びかけとミュート切り替え、音声通話、効果音の再生、音量や音楽などの音声操作が動くことを確認済みです。現在の通信部品の番号を Muse から確認する仕組みは単体テストで確認済みで、実機での定期チェック通知の通し確認および Echo Show 5 以外の端末での動作は未確認です。</p>`,
+ task:`Echo Muse の通信・通話・ウェイクワード実装を JitPack の muse-gadget-android（v0.1.0）へ移行し、sound.play・両 ABI 同梱・echomuse.health での sdk_version 公開に対応してください。手元で加えている UI・キャラクター演出・独自コマンド等のカスタマイズは維持してください。
+・settings.gradle.kts に com.github.nuitsjp.muse-gadget-android グループ限定の JitPack リポジトリを追加し、app/build.gradle.kts で val museGadgetSdkVersion = "v0.1.0" を定義して media-rtc:$museGadgetSdkVersion・wakeword:$museGadgetSdkVersion・kotlinx-coroutines-*:1.11.0 へ切り替えてください。android.buildFeatures.buildConfig = true と defaultConfig の buildConfigField("String", "MUSE_GADGET_SDK_VERSION", "\\"$museGadgetSdkVersion\\"") を設定し、ndk.abiFilters、直接の okhttp / bcprov 依存、interopClasspath タスクは削除してください。
 ・app/src/main/java/jp/nuits/echomuse/{ble,protocol,rtc,video,wakeword}、jniLibs、native/、scripts/build_{opus,wakeword}.py、tools/interop/、upstream/、.agents/skills/muse-upstream-sync/、app/src/test/java/jp/nuits/echomuse/protocol/、app/src/test/resources/vectors/、mise.toml を削除し、AndroidAudioEngine.kt からは AndroidPcm24kTrack のみを削除してください。
-・EchoMuseService.kt・CommandPermissions.kt・MediaControls.kt・MainActivity.kt を jp.nuits.muse.* API へ適合させてください。SavedPairing.pairingId、GadgetStateStore.refresh / wake / crashReports、AndroidPcm24kTrack.close()、委譲ラッパー（runtimeSoundPlayer）経由の AndroidSoundPlayer と soundPlayCommand（close() 後も CLOSED で固定せず再生成し、音声通話開始・制御セッション終了・アンペアリング・サービス終了時に停止）、Command / Parameter / JsonType / CommandFailure 契約への移行を行い、device.health を echomuse.health へ改名して DEVICE_GUIDE_MD を 4,096 バイト以内で更新してください。旧 pairing.json 向けの自動補完フォールバックは実装しないでください。
+・EchoMuseService.kt・CommandPermissions.kt・MediaControls.kt・MainActivity.kt を jp.nuits.muse.* API へ適合させてください。SavedPairing.pairingId、GadgetStateStore.refresh / wake / crashReports、AndroidPcm24kTrack.close()、委譲ラッパー（runtimeSoundPlayer）経由の AndroidSoundPlayer と soundPlayCommand（close() 後も CLOSED で固定せず再生成し、音声通話開始・制御セッション終了・アンペアリング・サービス終了時に停止）、Command / Parameter / JsonType / CommandFailure 契約への移行を行い、device.health を echomuse.health へ改名して応答 JSON に sdk_version（BuildConfig.MUSE_GADGET_SDK_VERSION）を含め、DEVICE_GUIDE_MD を 4,096 バイト以内で更新してください。旧 pairing.json 向けの自動補完フォールバックは実装しないでください。
 ・手元で独自コマンドを追加している場合は、system. / file. / device. / link. の予約プレフィックスを避けた名前と Parameter / JsonType で jp.nuits.muse.protocol.Command を定義し、成功時は結果ペイロードの JSONObject のみを返し（SDK が {"ok": true, "payload": ...} で包みます）、失敗時は CommandFailure(code, message, payload) を送出する形へ書き換えてください。
-・CommandPermissions.Pending.retry が設定画面復帰後の CommandFailure（permission_required、unpaired、no_active_media_session、その他）を従来の日本語メッセージにマッピングすることを CommandPermissionsTest.kt で、コマンド登録一覧・CommandFailure 契約・SoundPlayer の close 後復帰を DeviceControlsTest.kt で検証してください。
-・.\\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleRelease を実行し、Release APK 内に arm64-v8a / armeabi-v7a の libmuse_opus.so・libmuse_wakeword.so 計4ファイルが含まれることを確認してください。`
+・CommandPermissions.Pending.retry が設定画面復帰後の CommandFailure（permission_required、unpaired、no_active_media_session、その他）を従来の日本語メッセージにマッピングすることを CommandPermissionsTest.kt で、コマンド登録一覧・echomuse.health の sdk_version（^v\\d+\\.\\d+\\.\\d+$）・CommandFailure 契約・SoundPlayer の close 後復帰を DeviceControlsTest.kt で検証してください。
+・.\\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleRelease を実行し、Release APK 内に arm64-v8a / armeabi-v7a の libmuse_opus.so・libmuse_wakeword.so 計4ファイルが含まれることを確認してください。
+・実装が既に適用済みの場合も含め、作業完了時の報告の最後に、新しい APK を実機へ入れたあと https://muse.ai/ のチャットへ一度だけ貼り付けて定期確認を登録するための以下の依頼文を、そのままコピーできる形で利用者に提示してください。
+  「1日1回、Echo Muse が接続中のときに echomuse.health で現在の sdk_version を確認し、https://api.github.com/repos/nuitsjp/muse-gadget-android/releases?per_page=20 の公開リリース（draft・prerelease を除く）から現在の sdk_version より新しい SemVer リリースをすべて調べてください。各リリース本文の <!-- muse-gadget-release-meta --> 直後の JSON ブロックを読み、未適用のリリースの中に notify: true（reasons に security または protocol_compatibility を含む重要な更新）が1件でも含まれるときだけ、最新バージョン番号・summary_ja の理由・更新手順（未適用リリースに upgrade: "see_echo_muse_notes" が含まれれば https://echo-muse.dev/ の開発ノートのプロンプト適用、すべて "version_bump_only" なら app/build.gradle.kts の museGadgetSdkVersion 書き換えと再ビルド）をチャットと display.card で一度だけ知らせてください。Echo Muse が未接続のときや、notify: true の更新がない通常のアップデート時は一切通知しないでください。同じ最新バージョンについて重複通知もしないでください。」`
  },
  {
  id:'pairing-switch',
