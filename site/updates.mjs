@@ -8,21 +8,20 @@ export const updates = [
  id:'muse-gadget-android-sdk',
  date:'2026-12-22T06:28:05+09:00',
  commits:['7d87cbcf364b1510db5992eb80c63ab96cba0765'],
- picture:'#music',
- kind:'機能追加',
- title:'共通 Android SDK への移行と効果音再生（sound.play）対応',
- summary:'通信・通話・ウェイクワード基盤を共通ライブラリ muse-gadget-android（v0.1.0）へ分離し、Muse からの効果音再生（sound.play）と 64bit/32bit 両 ABI の同梱に対応しました。',
- body:`<p>これまで Echo Muse のリポジトリ内に抱えていた Muse Gadget プロトコル、リアルタイム通話、ウェイクワード推論の実装を、JitPack で配布している共通ライブラリ <a href="https://github.com/nuitsjp/muse-gadget-android" target="_blank" rel="noopener">muse-gadget-android</a>（<code>v0.1.0</code>）に分離しました。今後のプロトコル変更への追随は、依存バージョンの更新だけで済むようになります。</p>
- <h2>Muse からの効果音・通知音再生（sound.play）</h2>
- <p>新しく <code>sound.play</code> コマンドに対応し、Muse が用意した短い MP3 音声（最大 512 KiB・最長 30 秒）を Echo Show 5 のスピーカーから再生できます。</p>
- <h2>64bit / 32bit 両 ABI の同梱とコマンド名の変更</h2>
- <p><code>arm64-v8a</code>（64bit）と <code>armeabi-v7a</code>（32bit）の両方のネイティブライブラリ（<code>libmuse_opus.so</code> / <code>libmuse_wakeword.so</code>）を APK に同梱し、<code>LinkSession</code> のクラッシュレポート送信にも対応しました。</p>
- <p>あわせて、SDK の予約名との衝突を避けるため、端末の状態を調べるコマンドを <code>device.health</code> から <code>echomuse.health</code> に改名しています。</p>
- <blockquote><strong>既存環境から更新するときの注意</strong>
- <p><code>muse-gadget-android</code> ではペアリング情報（<code>pairing.json</code>）に <code>pairing_id</code> が必須です。<code>pairing_id</code> が保存されていない古いバージョンの設定から更新した場合は未ペアリング扱いになるため、Muse アプリからもう一度ペアリングしてください。</p></blockquote>
+ picture:'#blocks',
+ kind:'改善',
+ title:'Muse との通信部分を共通配布にし、手元の更新を手軽に',
+ summary:'Muse 側の変更で通信が不安定になったり接続できなくなったりした際、これまでは各自で通信プログラムを直す必要がありましたが、今後は Echo Muse 側で開発・検証した部品を配布します。手元で開発コストをかけずに、番号を書き換えるだけで対応できます。',
+ body:`<p>Meta の AI「Muse」は日々アップデートされており、通信の仕組みが変わったときに通信が不安定になったり、接続できなくなったりする可能性があります。これまではそうした対応が必要になった際、Echo Muse を使っている皆さんがそれぞれの手元で複雑な通信プログラムを直して取り込む必要がありました。</p>
+ <p>今回から、Muse との接続・通話・「Hey Muse」の呼びかけ検知といった通信プログラムの開発と検証は Echo Muse 側でまとめて請け負い、完成した部品として配布する形に切り替えました。</p>
+ <h2>手間をかけずに最新の Muse へ対応</h2>
+ <p>一度この変更を取り込んでおけば、今後 Muse 側の変更への対応が必要になったときや新しい機能を取り入れたいときも、手元の AI に複雑な開発や手直しをさせる必要はありません。配布された新しい部品の番号に切り替えるだけで、手軽に更新できます。画面のデザインや独自の機能など、自分の作りたいことだけに集中できます。</p>
+ <h2>そのほかの改善とご注意</h2>
+ <p>Muse が用意した短い効果音や通知音を Echo のスピーカーから鳴らせるようになりました。また、一般的な Android タブレットやスマートフォン向けの部品も同梱しています。</p>
+ <blockquote><strong>更新するときの注意</strong>
+ <p>古いバージョンから更新したあと画面に「未ペアリング」と出た場合は、スマートフォンの Muse アプリからもう一度ペアリングし直してください。</p></blockquote>
  <h2>動作確認の範囲</h2>
- <p>Echo Show 5（第2世代 / LineageOS 18.1 / <code>armeabi-v7a</code>）実機で、既存ペアリングからの接続確立、"Hey Muse" ウェイクワードとミュートスイッチ、リアルタイム通話、および <code>sound.play</code>・<code>echomuse.health</code> を含む各端末コマンドの動作を確認済みです。</p>
- <p><code>arm64-v8a</code>（64bit 端末・エミュレータ）については APK へのネイティブライブラリ同梱確認のみで、実機起動は未検証です。</p>`,
+ <p>Echo Show 5（第2世代 / LineageOS 18.1）実機で、ペアリング、「Hey Muse」の呼びかけとミュート切り替え、音声通話、効果音の再生、音量や音楽などの音声操作が動くことを確認済みです。Echo Show 5 以外の端末での実機動作は未確認です。</p>`,
  task:`Echo Muse の通信・通話・ウェイクワード実装を JitPack の muse-gadget-android（v0.1.0）へ移行し、sound.play と両 ABI 同梱に対応してください。手元で加えている UI・キャラクター演出・独自コマンド等のカスタマイズは維持してください。
 ・settings.gradle.kts に com.github.nuitsjp.muse-gadget-android グループ限定の JitPack リポジトリを追加し、app/build.gradle.kts で media-rtc:v0.1.0・wakeword:v0.1.0・kotlinx-coroutines-*:1.11.0 へ切り替えてください。ndk.abiFilters、直接の okhttp / bcprov 依存、interopClasspath タスクは削除してください。
 ・app/src/main/java/jp/nuits/echomuse/{ble,protocol,rtc,video,wakeword}、jniLibs、native/、scripts/build_{opus,wakeword}.py、tools/interop/、upstream/、.agents/skills/muse-upstream-sync/、app/src/test/java/jp/nuits/echomuse/protocol/、app/src/test/resources/vectors/、mise.toml を削除し、AndroidAudioEngine.kt からは AndroidPcm24kTrack のみを削除してください。
