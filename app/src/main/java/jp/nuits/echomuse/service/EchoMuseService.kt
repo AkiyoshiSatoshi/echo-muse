@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import jp.nuits.echomuse.BuildConfig
 import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ui.MainActivity
@@ -326,7 +327,7 @@ object EchoMuseRuntime {
 A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x480 touchscreen, dual-microphone array, speaker, and local Hey Muse wake-word detection.
 
 - Supports hands-free realtime voice conversations and live captions on screen.
-- Supports `echomuse.health` to inspect uptime, memory, Wi-Fi and wake-word status.
+- Supports `echomuse.health` to inspect `sdk_version`, uptime, memory, and wake-word status.
 - Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
 - Supports `sound.play` to play an MP3 file stored on this VM (up to 512 KiB and 30 seconds).
 - Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100).
@@ -2078,7 +2079,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             session.soundPlayCommand(player),
             Command(
                 name = "echomuse.health",
-                description = "Report uptime, free memory, Wi-Fi state, and Hey Muse wake-word status on Echo Show 5.",
+                description = "Report muse-gadget-android sdk_version, uptime, JVM memory usage, and Hey Muse wake-word status on Echo Show 5.",
             ) { params -> invokeGuarded("echomuse.health", params) },
             Command(
                 name = "display.card",
@@ -2174,6 +2175,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val rt = Runtime.getRuntime()
                 val s = _state.value
                 JSONObject()
+                    .put("sdk_version", BuildConfig.MUSE_GADGET_SDK_VERSION)
                     .put("uptime_seconds", SystemClock.elapsedRealtime() / 1000L)
                     .put("jvm_used_mb", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024))
                     .put("wake_word_enabled", s.wakeWordEnabled)
