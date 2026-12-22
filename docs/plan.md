@@ -215,3 +215,14 @@ Echo Show 5 を、Alexa の代わりに Muse が常駐する専用スマート�
   - `scripts/set-sdk-token.sh`: `set-sdk-token.ps1` の mac 版
 - 対応ハブ: Hub Mini / Hub 2 / Hub 3 / Hub Plus（API は同じ。Hub Mini には温湿度センサーがない）
 - 次: タイマー（`timer.set/cancel/list` + 待機画面への表示 + アラーム音）
+
+## 13. 検討中: 毎朝のニュース読み上げ（2026-12-23）
+
+- 要望: 毎朝 6:00 に、今日のニュースをいくつか選んで読み上げる
+- 実現方法（案）: **端末側で時刻を管理し、Muse に依頼して、返答を音声で再生する**
+  1. 端末の AlarmManager で 6:00 に起動する（Muse 側の定期実行機能には頼らない）
+  2. SDK の `chat()` で Muse に「今日の主要ニュースを 3 件、各 2〜3 文で」と送る。Muse が Web で調べて要約する
+  3. SDK の `streamTts()` で返答の音声（Muse の声）を受け取り、AudioTrack で再生する。字幕を待機画面に表示する
+- SDK（muse-gadget-android v0.1.0）に `sendChat` / `chat` / `streamTts` があることを確認済み。echo-muse ではまだ使っていないため、実機での検証が必要
+- タイマーと共通のスケジューラー（AlarmManager + 永続化）の上に「定時ルーチン」として実装する。将来、天気・予定・ゴミ出しなどを加えられる
+- 未決: 曜日、件数とジャンル、音量、停止方法、天気・予定を一緒に読むか
