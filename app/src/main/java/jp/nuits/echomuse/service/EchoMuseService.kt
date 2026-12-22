@@ -83,6 +83,11 @@ import jp.nuits.muse.wakeword.PreRollFrameBuffer
 import jp.nuits.muse.wakeword.WakeSensitivity
 import jp.nuits.muse.wakeword.WakeWordDetector
 import org.json.JSONObject
+import jp.nuits.echomuse.home.AcStateStore
+import jp.nuits.echomuse.home.HomeControl
+import jp.nuits.echomuse.home.HomeSettings
+import jp.nuits.echomuse.home.SwitchBotClient
+import jp.nuits.echomuse.home.SwitchBotCredentials
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -184,6 +189,10 @@ object EchoMuseRuntime {
     private var appContext: Context? = null
     private var store: GadgetStateStore? = null
     private var storeDir: File? = null
+    private var homeSettings: HomeSettings? = null
+    private var homeControl: Pair<SwitchBotCredentials, HomeControl>? = null
+    /** Test hook: replaces the SwitchBot-backed controller. */
+    internal var homeControlOverride: HomeControl? = null
     private val soundPlayerLock = Any()
     private var soundPlayer: SoundPlayer? = null
     internal var soundPlayerFactory: () -> SoundPlayer = ::AndroidSoundPlayer
@@ -332,6 +341,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `sound.play` to play an MP3 file stored on this VM (up to 512 KiB and 30 seconds).
 - Use `audio.set_volume` for media volume and `display.set_brightness` for system brightness. Both take an integer percent (0-100).
 - Use `media.play`, `media.pause`, `media.next`, `media.previous`, and `media.now_playing` for the active Android media player. Use pause for stop requests. These commands cannot launch a player.
+- Controls home appliances through SwitchBot. Call `home.list` first to learn device names, types, supported actions and scenes, then `home.control` with the exact device name. Use `home.scene` for named scenes such as good night routines.
+- Air conditioner `set` takes temperature (16-30), mode (auto/cool/dry/fan/heat) and fan (auto/low/medium/high); omitted values keep the last setting. TVs support volume and channel actions, lights support brightness steps.
+- Infrared appliances give no feedback: say the command was sent, not that the appliance is confirmed on or off. On ambiguous, ask which device. On not_configured, tell the user SwitchBot is not set up on this device.
 - On permission_required, explain the requested access and ask the user to allow it and return to Echo Muse. On permission_pending, wait for the user. Do not repeat the command or claim success. The device retries once on return and displays the result locally."""
 
     fun initialize(context: Context) {
@@ -342,6 +354,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val dir = File(ctx.filesDir, "musegadget")
                 storeDir = dir
                 store = GadgetStateStore(dir)
+                homeSettings = HomeSettings(File(ctx.filesDir, "home"))
             }
         }
         refreshStateFromDisk()
@@ -2100,13 +2113,80 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             ) { params -> invokeGuarded("display.set_brightness", params) },
         ) + MediaControls.descriptions.map { (name, description) ->
             Command(name = name, description = description) { params -> invokeGuarded(name, params) }
+        } + homeCommands(::invokeGuarded)
+    }
+
+    private fun homeCommands(invoke: suspend (String, JSONObject) -> JSONObject): List<Command> = listOf(
+        Command(
+            name = "home.list",
+            description = "List SwitchBot home appliances (name, type, supported actions) and scene names.",
+        ) { params -> invoke("home.list", params) },
+        Command(
+            name = "home.control",
+            description = "Control a SwitchBot appliance such as the living room light, air conditioner or TV.",
+            required = mapOf(
+                "device" to Parameter(JsonType.STRING, "Device name exactly as returned by home.list."),
+                "action" to Parameter(JsonType.STRING, "One of: ${HomeControl.ACTIONS.joinToString()}."),
+            ),
+            optional = mapOf(
+                "temperature" to Parameter(JsonType.INTEGER, "Air conditioner set: Celsius 16-30."),
+                "mode" to Parameter(JsonType.STRING, "Air conditioner set: auto, cool, dry, fan or heat."),
+                "fan" to Parameter(JsonType.STRING, "Air conditioner set: auto, low, medium or high."),
+                "channel" to Parameter(JsonType.INTEGER, "TV channel number for action channel."),
+                "steps" to Parameter(JsonType.INTEGER, "Repeat count 1-${HomeControl.MAX_STEPS} for volume, channel or brightness steps."),
+                "button" to Parameter(JsonType.STRING, "Custom remote button name for action button."),
+            ),
+            timeoutMs = 30_000L,
+        ) { params -> invoke("home.control", params) },
+        Command(
+            name = "home.scene",
+            description = "Run a SwitchBot manual scene by name.",
+            required = mapOf("name" to Parameter(JsonType.STRING, "Scene name as returned by home.list.")),
+            timeoutMs = 30_000L,
+        ) { params -> invoke("home.scene", params) },
+    )
+
+    /** Saves SwitchBot credentials. Returns a non-secret fingerprint. */
+    fun setSwitchBotCredentials(token: String, secret: String): Result<String> = runCatching {
+        val settings = homeSettings ?: throw IllegalStateException("not initialized")
+        val creds = settings.saveCredentials(token, secret)
+        synchronized(this) { homeControl = null }
+        creds.fingerprint
+    }
+
+    fun clearSwitchBotCredentials() {
+        homeSettings?.clearCredentials()
+        synchronized(this) { homeControl = null }
+    }
+
+    private fun currentHomeControl(): HomeControl {
+        homeControlOverride?.let { return it }
+        val settings = homeSettings ?: throw CommandFailure("unavailable", "device unavailable")
+        val creds = settings.loadCredentials()
+            ?: throw CommandFailure("not_configured", "SwitchBot is not configured on this device")
+        synchronized(this) {
+            homeControl?.let { (c, hc) -> if (c == creds) return hc }
+            return HomeControl(SwitchBotClient(creds), AcStateStore(settings.acStateFile))
+                .also { homeControl = creds to it }
         }
     }
+
+    internal suspend fun executeHomeCommand(name: String, params: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            val hc = currentHomeControl()
+            when (name) {
+                "home.list" -> hc.list()
+                "home.control" -> hc.control(params)
+                "home.scene" -> hc.scene(params)
+                else -> throw CommandFailure("unsupported", "unknown command: $name")
+            }
+        }
 
     internal suspend fun dispatchDeviceCommand(name: String, params: JSONObject, ownerKey: String): JSONObject {
         if (commandPermissions.isPending(name, ownerKey, SystemClock.elapsedRealtime())) {
             throw CommandPermissions.pendingError()
         }
+        if (name.startsWith("home.")) return executeHomeCommand(name, params)
         return try {
             executeDeviceCommand(name, params, ownerKey)
         } catch (e: CommandFailure) {
@@ -2422,6 +2502,8 @@ class AdminCommandReceiver : BroadcastReceiver() {
         const val ACTION_START_CALL = "jp.nuits.echomuse.ACTION_START_CALL"
         const val ACTION_HANGUP = "jp.nuits.echomuse.ACTION_HANGUP"
         const val ACTION_TOGGLE_WAKEWORD = "jp.nuits.echomuse.ACTION_TOGGLE_WAKEWORD"
+        const val ACTION_SET_SWITCHBOT = "jp.nuits.echomuse.ACTION_SET_SWITCHBOT"
+        const val ACTION_CLEAR_SWITCHBOT = "jp.nuits.echomuse.ACTION_CLEAR_SWITCHBOT"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
@@ -2464,6 +2546,19 @@ class AdminCommandReceiver : BroadcastReceiver() {
                 EchoMuseRuntime.setWakeWordEnabled(next)
                 resultCode = 0
                 resultData = "OK: wakeWordEnabled=$next"
+            }
+            ACTION_SET_SWITCHBOT -> {
+                val res = EchoMuseRuntime.setSwitchBotCredentials(
+                    intent.getStringExtra("token") ?: "",
+                    intent.getStringExtra("secret") ?: "",
+                )
+                resultCode = if (res.isSuccess) 0 else 1
+                resultData = res.fold({ "OK: $it" }, { "ERROR: ${it.message}" })
+            }
+            ACTION_CLEAR_SWITCHBOT -> {
+                EchoMuseRuntime.clearSwitchBotCredentials()
+                resultCode = 0
+                resultData = "OK: cleared"
             }
             "jp.nuits.echomuse.ACTION_PREVIEW_UI" -> {
                 val mode = intent.getStringExtra("mode") ?: "reset"
