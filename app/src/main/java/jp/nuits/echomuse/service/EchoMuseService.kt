@@ -84,6 +84,13 @@ import jp.nuits.muse.wakeword.WakeSensitivity
 import jp.nuits.muse.wakeword.WakeWordDetector
 import org.json.JSONObject
 import jp.nuits.echomuse.home.AcStateStore
+import jp.nuits.echomuse.schedule.MuseReply
+import jp.nuits.echomuse.schedule.RoutineExecutor
+import jp.nuits.echomuse.schedule.ScheduleBook
+import jp.nuits.muse.protocol.chat
+import jp.nuits.muse.protocol.streamTts
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import jp.nuits.echomuse.home.HomeControl
 import jp.nuits.echomuse.home.HomeSettings
 import jp.nuits.echomuse.home.SwitchBotClient
@@ -143,6 +150,10 @@ data class EchoMuseUiState(
     val transcriptText: String = "",
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
+    /** Running timers, e.g. "⏱ パスタ 4:32". Empty when none. */
+    val timersText: String = "",
+    /** Ringing timer or running routine. Non-empty shows a tap-to-stop overlay on standby. */
+    val alertText: String = "",
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -190,6 +201,12 @@ object EchoMuseRuntime {
     private var store: GadgetStateStore? = null
     private var storeDir: File? = null
     private var homeSettings: HomeSettings? = null
+    private var scheduleBook: ScheduleBook? = null
+    private var scheduleLoopJob: Job? = null
+    private val scheduleWake = Channel<Unit>(Channel.CONFLATED)
+    private val routineMutex = Mutex()
+    @Volatile
+    private var alertJob: Job? = null
     private var homeControl: Pair<SwitchBotCredentials, HomeControl>? = null
     /** Test hook: replaces the SwitchBot-backed controller. */
     internal var homeControlOverride: HomeControl? = null
@@ -344,6 +361,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Controls home appliances through SwitchBot. Call `home.list` first to learn device names, types, supported actions and scenes, then `home.control` with the exact device name. Use `home.scene` for named scenes such as good night routines.
 - Air conditioner `set` takes temperature (16-30), mode (auto/cool/dry/fan/heat) and fan (auto/low/medium/high); omitted values keep the last setting. TVs support volume and channel actions, lights support brightness steps.
 - Infrared appliances give no feedback: say the command was sent, not that the appliance is confirmed on or off. On ambiguous, ask which device. On not_configured, tell the user SwitchBot is not set up on this device.
+- `timer.set` starts a countdown that rings until tapped. `routine.add` saves a daily routine (e.g. read top news at 06:00 via type ask_muse with a prompt; when it runs you get that prompt as a chat and your reply is read aloud). Before routine.add/update/remove, read back name, time, days and action and get a yes. On conflict suggest another time.
 - On permission_required, explain the requested access and ask the user to allow it and return to Echo Muse. On permission_pending, wait for the user. Do not repeat the command or claim success. The device retries once on return and displays the result locally."""
 
     fun initialize(context: Context) {
@@ -355,6 +373,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 storeDir = dir
                 store = GadgetStateStore(dir)
                 homeSettings = HomeSettings(File(ctx.filesDir, "home"))
+                scheduleBook = ScheduleBook(File(ctx.filesDir, "schedule.json"))
             }
         }
         refreshStateFromDisk()
@@ -808,6 +827,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun startVoiceCall() {
+        if (_state.value.alertText.isNotEmpty()) {
+            // Tapping or "Hey Muse" while an alarm rings or a routine speaks first silences it.
+            stopAlert()
+            return
+        }
         if (_state.value.suspendedVmId != null) return
         val nowElapsed = SystemClock.elapsedRealtime()
         if (nowElapsed < _state.value.postHangupGuardUntilElapsedMs) {
@@ -1546,6 +1570,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
 
     private fun ensureBackgroundLoops() {
+        ensureScheduleLoop()
         ensureLinkLoop()
         ensureTokenRotationLoop()
         ensureAvatarSyncLoop()
@@ -2113,7 +2138,217 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             ) { params -> invokeGuarded("display.set_brightness", params) },
         ) + MediaControls.descriptions.map { (name, description) ->
             Command(name = name, description = description) { params -> invokeGuarded(name, params) }
-        } + homeCommands(::invokeGuarded)
+        } + homeCommands(::invokeGuarded) + scheduleCommands(::invokeGuarded)
+    }
+
+    private fun scheduleCommands(invoke: suspend (String, JSONObject) -> JSONObject): List<Command> {
+        val routineFields = mapOf(
+            "time" to Parameter(JsonType.STRING, "Local time HH:MM, 24-hour."),
+            "days" to Parameter(JsonType.STRING, "daily, weekdays, weekends, or a list like mon,wed,fri. Default daily."),
+            "type" to Parameter(JsonType.STRING, "ask_muse (you answer prompt, read aloud), home_scene, home_control, or chime."),
+            "prompt" to Parameter(JsonType.STRING, "ask_muse: what to tell, e.g. top 3 news today in brief."),
+            "scene" to Parameter(JsonType.STRING, "home_scene: SwitchBot scene name."),
+            "control" to Parameter(JsonType.OBJECT, "home_control: home.control params, e.g. {device, action}."),
+            "volume" to Parameter(JsonType.INTEGER, "Media volume percent 0-100 while it runs."),
+        )
+        return listOf(
+            Command(
+                name = "timer.set",
+                description = "Start a countdown timer on Echo Show 5. It rings until someone taps the screen.",
+                required = mapOf("duration_seconds" to Parameter(JsonType.INTEGER, "1 to 86400 seconds.")),
+                optional = mapOf("label" to Parameter(JsonType.STRING, "Short name such as パスタ.")),
+            ) { params -> invoke("timer.set", params) },
+            Command(name = "timer.list", description = "List running timers with remaining seconds.") { params -> invoke("timer.list", params) },
+            Command(
+                name = "timer.cancel",
+                description = "Cancel a timer by label or id, or all timers with all=true.",
+                optional = mapOf(
+                    "label" to Parameter(JsonType.STRING, "Timer label."),
+                    "id" to Parameter(JsonType.STRING, "Timer id."),
+                    "all" to Parameter(JsonType.BOOLEAN, "Cancel every timer."),
+                ),
+            ) { params -> invoke("timer.cancel", params) },
+            Command(
+                name = "routine.add",
+                description = "Save a daily routine that runs at a set time, e.g. read the news at 06:00.",
+                required = mapOf(
+                    "name" to Parameter(JsonType.STRING, "Unique short name such as 朝のニュース."),
+                    "time" to routineFields.getValue("time"),
+                    "type" to routineFields.getValue("type"),
+                ),
+                optional = routineFields - "time" - "type",
+            ) { params -> invoke("routine.add", params) },
+            Command(name = "routine.list", description = "List saved routines with next run time.") { params -> invoke("routine.list", params) },
+            Command(
+                name = "routine.update",
+                description = "Change a routine. Only given fields change. enabled=false pauses it.",
+                required = mapOf("name" to Parameter(JsonType.STRING, "Current routine name.")),
+                optional = routineFields + mapOf(
+                    "new_name" to Parameter(JsonType.STRING, "Rename the routine."),
+                    "enabled" to Parameter(JsonType.BOOLEAN, "false pauses, true resumes."),
+                ),
+            ) { params -> invoke("routine.update", params) },
+            Command(
+                name = "routine.remove",
+                description = "Delete a routine by name.",
+                required = mapOf("name" to Parameter(JsonType.STRING, "Routine name.")),
+            ) { params -> invoke("routine.remove", params) },
+        )
+    }
+
+    private fun executeScheduleCommand(name: String, params: JSONObject): JSONObject {
+        val book = scheduleBook ?: throw CommandFailure("unavailable", "device unavailable")
+        val result = when (name) {
+            "timer.set" -> book.setTimer(params)
+            "timer.list" -> book.listTimers()
+            "timer.cancel" -> book.cancelTimer(params)
+            "routine.add" -> book.addRoutine(params)
+            "routine.list" -> book.listRoutines()
+            "routine.update" -> book.updateRoutine(params)
+            "routine.remove" -> book.removeRoutine(params)
+            else -> throw CommandFailure("unsupported", "unknown command: $name")
+        }
+        refreshTimersText()
+        scheduleWake.trySend(Unit)
+        return result
+    }
+
+    // ------------------------------------------------------------------ timers & routines
+
+    private fun ensureScheduleLoop() {
+        if (scheduleLoopJob?.isActive == true) return
+        scheduleLoopJob = scope.launch {
+            while (isActive) {
+                val book = scheduleBook
+                if (book != null) {
+                    try {
+                        val expired = book.takeExpiredTimers()
+                        if (expired.isNotEmpty()) startTimerAlarm(expired.map { it.label })
+                        for (routine in book.takeDueRoutines()) {
+                            scope.launch { runRoutine(routine) }
+                        }
+                        refreshTimersText()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "schedule tick failed", e)
+                    }
+                }
+                val tickMs = if (book?.activeTimers()?.isNotEmpty() == true) 1_000L else 15_000L
+                withTimeoutOrNull(tickMs) { scheduleWake.receive() }
+            }
+        }
+    }
+
+    private fun refreshTimersText() {
+        val timers = scheduleBook?.activeTimers().orEmpty()
+        val now = System.currentTimeMillis()
+        val text = timers.take(3).joinToString("   ") { t ->
+            val sec = ((t.endsAtMs - now).coerceAtLeast(0) + 999) / 1000
+            val clock = if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60)
+            else "%d:%02d".format(sec / 60, sec % 60)
+            "⏱ ${t.label} $clock"
+        } + if (timers.size > 3) "  他${timers.size - 3}件" else ""
+        if (_state.value.timersText != text) _state.update { it.copy(timersText = text) }
+    }
+
+    private fun startTimerAlarm(labels: List<String>) {
+        val title = "⏰ ${labels.joinToString("・")} のタイマーが終わりました"
+        launchAlert(title) {
+            // Ring for up to one minute unless someone taps the screen or says "Hey Muse".
+            repeat(40) {
+                EarconPlayer.playAlarmChime()
+                delay(EarconPlayer.ALARM_CHIME_MS + 700L)
+            }
+        }
+    }
+
+    private fun launchAlert(text: String, block: suspend () -> Unit) {
+        val previous = alertJob
+        alertJob = scope.launch {
+            previous?.cancelAndJoin()
+            _state.update { it.copy(alertText = text) }
+            try {
+                block()
+            } finally {
+                if (alertJob === currentCoroutineContext()[Job]) {
+                    _state.update { it.copy(alertText = "") }
+                }
+            }
+        }
+    }
+
+    /** Silences a ringing timer or a routine that is speaking. */
+    fun stopAlert() {
+        alertJob?.cancel()
+        alertJob = null
+        closeSoundPlayer()
+        _state.update { it.copy(alertText = "") }
+    }
+
+    private suspend fun runRoutine(routine: jp.nuits.echomuse.schedule.Routine) = routineMutex.withLock {
+        // Wait (up to the late window) for an ongoing conversation to finish.
+        val waitUntil = SystemClock.elapsedRealtime() + 5 * 60_000L
+        while (_state.value.callPhase != CallPhase.IDLE && SystemClock.elapsedRealtime() < waitUntil) delay(2_000)
+        if (_state.value.callPhase != CallPhase.IDLE) {
+            Log.i(TAG, "routine ${routine.name} skipped: call in progress")
+            return@withLock
+        }
+        val done = CompletableDeferred<Unit>()
+        launchAlert("⏰ ${routine.name}") {
+            try {
+                routineExecutor().run(routine)
+                // Leave a failure notice up long enough to be read.
+                if (_state.value.alertText.startsWith("⚠")) delay(20_000)
+            } finally {
+                done.complete(Unit)
+            }
+        }
+        done.await()
+    }
+
+    private fun routineExecutor() = RoutineExecutor(
+        askMuse = { prompt ->
+            val link = activeControlLink.get() ?: throw java.io.IOException("Muse is not connected")
+            link.session.chat(prompt, voice = true, timeoutMs = 180_000L)
+                .map { MuseReply(it.text, it.messageId) }
+        },
+        fetchVoice = { messageId ->
+            val link = activeControlLink.get() ?: throw java.io.IOException("Muse is not connected")
+            val out = java.io.ByteArrayOutputStream()
+            link.session.streamTts(messageId) { chunk ->
+                if (out.size() + chunk.size > 8 * 1024 * 1024) throw java.io.IOException("voice reply too large")
+                out.write(chunk)
+            }
+            out.toByteArray()
+        },
+        playMp3 = { mp3 ->
+            val durationMs = runtimeSoundPlayer.play(mp3, 10 * 60_000)
+            val deadline = SystemClock.elapsedRealtime() + durationMs + 2_000L
+            delay(200)
+            while (runtimeSoundPlayer.state == SoundPlayer.State.BUSY && SystemClock.elapsedRealtime() < deadline) delay(200)
+        },
+        chime = {
+            EarconPlayer.playAlarmChime()
+            delay(EarconPlayer.ALARM_CHIME_MS + 300L)
+        },
+        home = { command, params -> currentHomeControl().let { hc ->
+            if (command == "home.scene") hc.scene(params) else hc.control(params)
+        } },
+        withVolume = { percent, block -> withMediaVolume(percent, block) },
+        show = { text -> _state.update { it.copy(alertText = text) } },
+        log = { Log.w(TAG, it) },
+    )
+
+    private suspend fun withMediaVolume(percent: Int?, block: suspend () -> Unit) {
+        val audio = appContext?.getSystemService(AudioManager::class.java)
+        if (percent == null || audio == null || audio.isVolumeFixed) return block()
+        val stream = AudioManager.STREAM_MUSIC
+        val before = audio.getStreamVolume(stream)
+        audio.setStreamVolume(stream, levelForPercent(percent, audio.getStreamMaxVolume(stream)), 0)
+        try {
+            block()
+        } finally {
+            audio.setStreamVolume(stream, before, 0)
+        }
     }
 
     private fun homeCommands(invoke: suspend (String, JSONObject) -> JSONObject): List<Command> = listOf(
@@ -2187,6 +2422,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             throw CommandPermissions.pendingError()
         }
         if (name.startsWith("home.")) return executeHomeCommand(name, params)
+        if (name.startsWith("timer.") || name.startsWith("routine.")) return executeScheduleCommand(name, params)
         return try {
             executeDeviceCommand(name, params, ownerKey)
         } catch (e: CommandFailure) {

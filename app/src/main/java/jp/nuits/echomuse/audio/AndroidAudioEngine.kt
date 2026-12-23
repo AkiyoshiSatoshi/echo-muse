@@ -63,6 +63,22 @@ object EarconPlayer {
         )
     }
 
+    // Bright 3-note alarm (E6 -> E6 -> G6, ~760ms) for timers and routines. Repeated by the caller.
+    private val alarmChimePcm: ByteArray by lazy {
+        synthesize(
+            totalDurationMs = 760,
+            tones = listOf(
+                ToneSpec(freqHz = 1318.51, durationMs = 160, startOffsetMs = 0, amplitude = 0.55, decayRate = 6.0),
+                ToneSpec(freqHz = 1318.51, durationMs = 160, startOffsetMs = 220, amplitude = 0.55, decayRate = 6.0),
+                ToneSpec(freqHz = 1567.98, durationMs = 300, startOffsetMs = 440, amplitude = 0.6, decayRate = 5.0),
+            ),
+        )
+    }
+
+    /** Length of one alarm chime, so callers can pace repeats. */
+    const val ALARM_CHIME_MS = 760L
+
+    fun playAlarmChime() = playPcmAsync(alarmChimePcm)
     fun playWakeChime() = playPcmAsync(wakeChimePcm)
     fun playReadyChime() = playPcmAsync(readyChimePcm)
     fun playEndChime() = playPcmAsync(endChimePcm)

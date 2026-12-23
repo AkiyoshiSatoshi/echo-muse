@@ -64,6 +64,13 @@ class DeviceControlsTest {
                 "home.list",
                 "home.control",
                 "home.scene",
+                "timer.set",
+                "timer.list",
+                "timer.cancel",
+                "routine.add",
+                "routine.list",
+                "routine.update",
+                "routine.remove",
             ),
             names,
         )

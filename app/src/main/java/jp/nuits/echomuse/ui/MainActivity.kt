@@ -268,6 +268,7 @@ class MainActivity : Activity() {
     private lateinit var clockTextView: TextView
     private lateinit var dateTextView: TextView
     private lateinit var pinnedNoticeView: TextView
+    private lateinit var alertOverlay: TextView
     private lateinit var standbyNightBtn: TextView
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
@@ -644,6 +645,15 @@ class MainActivity : Activity() {
             place(pinnedNoticeView, 9, 200, 426, 56)
         }
         panel.place(clock, 35, 105, 440, 256)
+        // Full-screen tap-to-stop overlay for ringing timers and speaking routines.
+        alertOverlay = label("", 30, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(48, 0, 48, 0)
+            setBackgroundColor(0xE60A1536.toInt())
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener { EchoMuseRuntime.stopAlert() }
+        }
         clock.pivotY = 105f
         clock.pivotX = 172f
         val portrait = FrameLayout(context).apply {
@@ -680,6 +690,7 @@ class MainActivity : Activity() {
         }
         panel.place(talk, 40, 372, 438, 74)
         walk = StandbyMotion(panel, lake, shade, portrait, clock, talk, listOf(gear, standbyNightBtn, brand))
+        addView(alertOverlay, MATCH_PARENT, MATCH_PARENT)
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -1057,7 +1068,17 @@ class MainActivity : Activity() {
             standbyNightBtn.icon(if (st.nightDimEnabled) R.drawable.ic_sun else R.drawable.ic_moon, 26)
             standbyNightBtn.contentDescription = if (st.nightDimEnabled) "通常の明るさ" else "夜間モード"
         }
-        pinnedNoticeView.text = st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" }
+        pinnedNoticeView.text = listOf(
+            st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" },
+            st.timersText,
+        ).filter { it.isNotEmpty() }.joinToString("\n")
+        val alert = st.alertText
+        if (alert.isEmpty()) {
+            alertOverlay.visibility = View.GONE
+        } else {
+            alertOverlay.text = alert + "\n\nタップで停止"
+            alertOverlay.visibility = View.VISIBLE
+        }
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
         standbyPrimaryTitle.visibility = if (hasAvatar) View.GONE else View.VISIBLE
         if (hasAvatar) {
