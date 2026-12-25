@@ -90,12 +90,14 @@ adb shell cmd wifi get-country-code         # 再起動後に JP と出ること
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n jp.nuits.echomuse/.ui.MainActivity   # 初回起動。マイクと位置情報を許可する
+adb shell appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow   # 再起動後に自分で画面を開くために必要
 scripts/set-sdk-token.sh --open-pairing                     # トークンは伏せて入力する
 ```
 
 その後、スマホの Muse アプリで Settings > Devices > Developer mode > **Allow community devices** をオンにし、＋ から `MuseGadgetXXXXXX` を選ぶ。
 
 ## 困ったとき
+- 再起動や停電のあと、ホーム画面のままで Echo Muse が開かない: 設定の「他のアプリの上に重ねて表示」で Echo Muse を許可する（上の `appops` コマンドと同じ）
 - USB には見えるのに `adb devices` が空（macOS）: `adb kill-server && ADB_LIBUSB=1 adb start-server` で libusb 方式に切り替える
 - fastboot が認識されない: ケーブルを替える（データ通信対応か）、Mac 本体のポートに直接挿す、`fastboot devices` を再実行する
 - 判断に迷ったら、**先に進まずに**画面の表示とコマンドの出力を Claude に共有する

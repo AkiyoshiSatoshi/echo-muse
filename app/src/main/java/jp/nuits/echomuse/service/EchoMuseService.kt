@@ -2265,6 +2265,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         calendarLoopJob = scope.launch {
             launch { refreshCalendarAfterCalls() }
             val feed = CalendarFeed()
+            var failures = 0
             while (isActive) {
                 val urls = settings.load()
                 var waitMs = CALENDAR_REFRESH_MS
@@ -2273,6 +2274,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 } else {
                     try {
                         val events = feed.fetch(urls)
+                        failures = 0
                         // Dropped if the calendars changed while downloading; the wake signal reloads them.
                         if (settings.load() == urls) {
                             _state.update { it.copy(calendar = CalendarState(events, System.currentTimeMillis())) }
@@ -2284,7 +2286,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         // The address is a secret and may be in the message, so log only the kind of error.
                         Log.w(TAG, "calendar refresh failed: ${e.javaClass.simpleName}")
                         _state.update { it.copy(calendar = (it.calendar ?: CalendarState()).copy(failed = true)) }
-                        waitMs = CALENDAR_RETRY_MS
+                        // After a power cut the app starts before Wi-Fi, so wait for it instead of a fixed time.
+                        while (!isNetworkOnline()) delay(3_000L)
+                        waitMs = if (failures++ < 3) 5_000L else CALENDAR_RETRY_MS
                     }
                 }
                 withTimeoutOrNull(waitMs) { calendarWake.receive() }
