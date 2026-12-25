@@ -1,7 +1,6 @@
 package jp.nuits.echomuse.ui
 
 import android.Manifest
-import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
@@ -30,16 +29,21 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -51,15 +55,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import jp.nuits.echomuse.R
+import jp.nuits.echomuse.calendar.Agenda
 import jp.nuits.echomuse.service.CallPhase
 import jp.nuits.echomuse.service.CommandPermissions
 import jp.nuits.echomuse.service.EchoMuseRuntime
@@ -71,11 +73,17 @@ import jp.nuits.echomuse.service.ScreenStage
 import jp.nuits.muse.protocol.AvatarAssets
 import jp.nuits.muse.protocol.GadgetStateStore
 import jp.nuits.muse.wakeword.WakeSensitivity
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PerimeterFrameView(context: android.content.Context) : View(context) {
     enum class SignalMode {
@@ -269,6 +277,13 @@ class MainActivity : Activity() {
     private lateinit var dateTextView: TextView
     private lateinit var pinnedNoticeView: TextView
     private lateinit var alertOverlay: TextView
+    private lateinit var agendaPanel: FrameLayout
+    private lateinit var agendaPanelText: TextView
+    private lateinit var agendaPanelFooter: TextView
+    private lateinit var agendaOverlay: FrameLayout
+    private lateinit var agendaText: TextView
+    private lateinit var agendaStatus: TextView
+    private var agendaCloseJob: Job? = null
     private lateinit var standbyNightBtn: TextView
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
@@ -321,6 +336,9 @@ class MainActivity : Activity() {
     private var lastRenderedTranscript = ""
 
     companion object {
+        private const val AGENDA_WIDTH = 374
+        private const val AGENDA_ITEM_PX = 26
+        private const val AGENDA_ROWS = 9
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
@@ -441,6 +459,10 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) {
             settingsOverlay.visibility = View.GONE
+            return
+        }
+        if (::agendaOverlay.isInitialized && agendaOverlay.visibility == View.VISIBLE) {
+            closeAgenda()
             return
         }
         val st = EchoMuseRuntime.state.value
@@ -617,34 +639,32 @@ class MainActivity : Activity() {
         place(shade, 240, 0, 720, 480)
         val panel = FrameLayout(context).apply { clipChildren = false }
         addView(panel, MATCH_PARENT, MATCH_PARENT)
+        // Clock, small avatar and talk button on one half, the family agenda on the other.
+        val main = FrameLayout(context)
+        panel.place(main, 0, 0, 490, 480)
         val brand = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(label("Echo Muse", 24, true).apply { icon(R.drawable.ic_wave, 34, mint) })
             micState = label("", 17, true).apply { setPadding(12, 0, 0, 0) }
             addView(micState)
         }
-        panel.place(brand, 40, 28, 310, 54)
+        main.place(brand, 40, 28, 310, 54)
         standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") { EchoMuseRuntime.toggleNightDim() }
-        panel.place(standbyNightBtn, 356, 28, 54, 54)
+        main.place(standbyNightBtn, 356, 28, 54, 54)
         val gear = roundButton(R.drawable.ic_gear, "設定") {
             walk.stop()
             renderSettings(EchoMuseRuntime.state.value)
             settingsOverlay.visibility = View.VISIBLE
         }
-        panel.place(gear, 424, 28, 54, 54)
-        val clock = FrameLayout(context).apply {
-            clockTextView = label("", 144).apply {
-                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-                letterSpacing = -0.04f
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            }
-            place(clockTextView, 0, 0, 420, 170)
-            dateTextView = label("", 26).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-            place(dateTextView, 9, 157, 410, 42)
-            pinnedNoticeView = label("", 17).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-            place(pinnedNoticeView, 9, 200, 426, 56)
+        main.place(gear, 424, 28, 54, 54)
+        clockTextView = label("", 136).apply {
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            letterSpacing = -0.04f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
-        panel.place(clock, 35, 105, 440, 256)
+        main.place(clockTextView, 35, 80, 440, 150)
+        dateTextView = label("", 26).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        main.place(dateTextView, 44, 226, 430, 42)
         // Full-screen tap-to-stop overlay for ringing timers and speaking routines.
         alertOverlay = label("", 30, true).apply {
             gravity = Gravity.CENTER
@@ -654,14 +674,9 @@ class MainActivity : Activity() {
             isClickable = true
             setOnClickListener { EchoMuseRuntime.stopAlert() }
         }
-        clock.pivotY = 105f
-        clock.pivotX = 172f
-        val portrait = FrameLayout(context).apply {
-            background = roundedBg(0x17FFFFFF, 224f)
-        }
-        panel.place(portrait, 496, 16, 448, 448)
-        val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 214f) }
-        portrait.place(rim, 10, 10, 428, 428)
+        val portrait = FrameLayout(context).apply { background = roundedBg(0x17FFFFFF, 94f) }
+        main.place(portrait, 40, 276, 188, 188)
+        portrait.place(View(context).apply { background = roundedBg(0x75FFFFFF, 90f) }, 4, 4, 180, 180)
         standbyPrimaryCard = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
@@ -669,28 +684,148 @@ class MainActivity : Activity() {
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            background = roundedBg(Color.WHITE, 210f)
-            outlineProvider = roundedOutline(210f)
+            background = roundedBg(Color.WHITE, 88f)
+            outlineProvider = roundedOutline(88f)
             clipToOutline = true
             contentDescription = "Muse と話す"
         }
-        portrait.place(standbyPrimaryCard, 14, 14, 420, 420)
+        portrait.place(standbyPrimaryCard, 6, 6, 176, 176)
         standbyAvatarImage = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        standbyPrimaryCard.place(standbyAvatarImage, 19, 38, 382, 382)
+        standbyPrimaryCard.place(standbyAvatarImage, 8, 16, 160, 160)
         standbyAvatarVideo = avatarVideo()
-        standbyPrimaryCard.place(standbyAvatarVideo, 19, 38, 382, 382)
-        standbyPrimaryTitle = label("", 23, true).apply {
+        standbyPrimaryCard.place(standbyAvatarVideo, 8, 16, 160, 160)
+        standbyPrimaryTitle = label("", 20, true).apply {
             setTextColor(ink)
-            setPadding(44, 0, 44, 0)
+            setPadding(14, 0, 14, 0)
         }
         standbyPrimaryCard.addView(standbyPrimaryTitle, MATCH_PARENT, MATCH_PARENT)
-        talk = label("", 25, true).apply {
+        pinnedNoticeView = label("", 19).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            isFallbackLineSpacing = false
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        main.place(pinnedNoticeView, 246, 276, 232, 100)
+        talk = label("", 22, true).apply {
             setTextColor(ink)
             setOnClickListener { standbyPrimaryCard.performClick() }
         }
-        panel.place(talk, 40, 372, 438, 74)
-        walk = StandbyMotion(panel, lake, shade, portrait, clock, talk, listOf(gear, standbyNightBtn, brand))
+        main.place(talk, 246, 384, 232, 74)
+
+        agendaPanel = FrameLayout(context).apply {
+            background = roundedBg(0xD00A1536.toInt(), 28f, 0x2BFFFFFF, 1)
+            contentDescription = "予定"
+            setOnClickListener { openAgenda() }
+        }
+        agendaPanelText = label("", AGENDA_ITEM_PX).apply {
+            gravity = Gravity.START or Gravity.TOP
+            isFallbackLineSpacing = false
+            lineHeight = 39
+        }
+        agendaPanel.place(agendaPanelText, 20, 18, AGENDA_WIDTH, 358)
+        agendaPanelFooter = label("", 17).apply {
+            setTextColor(0xFFB4C1DF.toInt())
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        agendaPanel.place(agendaPanelFooter, 20, 380, AGENDA_WIDTH, 36)
+        panel.place(agendaPanel, 506, 28, AGENDA_WIDTH + 40, 424)
+        walk = StandbyMotion(panel, lake, shade, main, agendaPanel, 442f, -466f)
+        agendaOverlay = buildAgendaOverlay()
+        addView(agendaOverlay, MATCH_PARENT, MATCH_PARENT)
         addView(alertOverlay, MATCH_PARENT, MATCH_PARENT)
+    }
+
+    private fun buildAgendaOverlay() = FrameLayout(this).apply {
+        setBackgroundColor(0xFF11172E.toInt())
+        visibility = View.GONE
+        isClickable = true
+        place(label("予定", 30, true).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, 40, 28, 120, 54)
+        agendaStatus = label("", 18).apply {
+            setTextColor(0xFFB4C1DF.toInt())
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        place(agendaStatus, 400, 28, 446, 54)
+        place(roundButton(R.drawable.ic_close, "閉じる") { closeAgenda() }, 866, 28, 54, 54)
+        agendaText = label("", 26).apply {
+            gravity = Gravity.START
+            setLineSpacing(10f, 1f)
+        }
+        val scroll = ScrollView(context).apply {
+            addView(agendaText, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            // Someone reading keeps the agenda open.
+            setOnScrollChangeListener { _, _, _, _, _ -> scheduleAgendaClose() }
+        }
+        place(scroll, 40, 100, 880, 360)
+    }
+
+    private fun openAgenda() {
+        if (EchoMuseRuntime.state.value.calendar == null) return
+        EchoMuseRuntime.refreshCalendar()
+        agendaOverlay.visibility = View.VISIBLE
+        renderCalendar(EchoMuseRuntime.state.value)
+        scheduleAgendaClose()
+    }
+
+    private fun closeAgenda() {
+        agendaCloseJob?.cancel()
+        agendaOverlay.visibility = View.GONE
+    }
+
+    /** Goes back to the clock after a minute, since family members walk away without closing it. */
+    private fun scheduleAgendaClose() {
+        agendaCloseJob?.cancel()
+        agendaCloseJob = uiScope.launch {
+            delay(60_000L)
+            closeAgenda()
+        }
+    }
+
+    private fun renderCalendar(st: EchoMuseUiState) {
+        val calendar = st.calendar
+        val now = Instant.now()
+        val zone = ZoneId.systemDefault()
+        agendaPanel.isClickable = calendar != null
+        val summary = SpannableStringBuilder()
+        var footer = ""
+        if (calendar == null) {
+            summary.append("予定", ForegroundColorSpan(mint), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            summary.append("\nカレンダーは未登録です")
+        } else if (calendar.updatedAtMs == 0L) {
+            summary.append(if (calendar.failed) "予定を取得できません" else "予定を読み込んでいます…")
+        } else {
+            val shown = Agenda.panel(calendar.events, now, zone, AGENDA_ROWS)
+            for (row in shown.rows) {
+                if (summary.isNotEmpty()) summary.append("\n")
+                val from = summary.length
+                summary.append(TextUtils.ellipsize(row.text, agendaPanelText.paint, AGENDA_WIDTH.toFloat(), TextUtils.TruncateAt.END))
+                if (row.heading) {
+                    summary.setSpan(ForegroundColorSpan(mint), from, summary.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    summary.setSpan(AbsoluteSizeSpan(21), from, summary.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            footer = listOf(
+                if (calendar.failed) "更新できていません" else "",
+                if (shown.hidden > 0) "ほか ${shown.hidden} 件" else "",
+            ).filter { it.isNotEmpty() }.joinToString("　")
+        }
+        if (agendaPanelText.text.toString() != summary.toString()) agendaPanelText.text = summary
+        if (agendaPanelFooter.text.toString() != footer) agendaPanelFooter.text = footer
+
+        if (calendar == null) closeAgenda()
+        if (calendar == null || agendaOverlay.visibility != View.VISIBLE) return
+        val updated = if (calendar.updatedAtMs == 0L) "" else
+            TIME_FMT.format(Instant.ofEpochMilli(calendar.updatedAtMs).atZone(zone)) + " 更新"
+        agendaStatus.text = if (calendar.failed) "取得に失敗しました　$updated" else updated
+        val days = Agenda.byDay(calendar.events, now, zone, 7)
+        val agenda = SpannableStringBuilder()
+        for ((heading, items) in days) {
+            if (agenda.isNotEmpty()) agenda.append("\n")
+            agenda.append(heading, ForegroundColorSpan(mint), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            items.forEach { agenda.append("\n").append(it) }
+            agenda.append("\n")
+        }
+        if (agenda.isEmpty()) agenda.append("1週間以内の予定はありません")
+        if (agendaText.text.toString() != agenda.toString()) agendaText.text = agenda
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -961,6 +1096,7 @@ class MainActivity : Activity() {
         val dateText = DATE_FMT.format(now)
         if (clockTextView.text.toString() != timeText) {
             clockTextView.text = timeText
+            renderCalendar(EchoMuseRuntime.state.value) // drop events that just ended
         }
         if (dateTextView.text.toString() != dateText) {
             dateTextView.text = dateText
@@ -1048,12 +1184,12 @@ class MainActivity : Activity() {
         }
         if (talk.text != action) {
             talk.text = action
-            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 109
+            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 10 else 21
             talk.setPadding(inset, 0, inset, 0)
             talk.background = roundedBg(if (blocked) 0x20FFFFFF else mint, 37f)
             talk.setTextColor(if (blocked) Color.WHITE else ink)
             if (blocked || st.errorSeverity != ErrorSeverity.NONE) talk.setCompoundDrawables(null, null, null, null)
-            else talk.icon(R.drawable.ic_mic, 30, ink)
+            else talk.icon(R.drawable.ic_mic, 26, ink)
         }
         if (micState.tag != muted) {
             micState.tag = muted
@@ -1068,10 +1204,13 @@ class MainActivity : Activity() {
             standbyNightBtn.icon(if (st.nightDimEnabled) R.drawable.ic_sun else R.drawable.ic_moon, 26)
             standbyNightBtn.contentDescription = if (st.nightDimEnabled) "通常の明るさ" else "夜間モード"
         }
+        // The avatar circle is too small for error details, so they go next to it.
+        val failed = st.errorSeverity != ErrorSeverity.NONE
         pinnedNoticeView.text = listOf(
-            st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" },
+            if (failed) st.errorMessage else st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" },
             st.timersText,
         ).filter { it.isNotEmpty() }.joinToString("\n")
+        renderCalendar(st)
         val alert = st.alertText
         if (alert.isEmpty()) {
             alertOverlay.visibility = View.GONE
@@ -1097,8 +1236,11 @@ class MainActivity : Activity() {
             releaseClip()
             standbyAvatarVideo.visibility = View.GONE
             standbyAvatarImage.visibility = View.GONE
-            standbyPrimaryTitle.text = st.errorMessage.ifEmpty { st.museName } +
-                if (st.errorSeverity == ErrorSeverity.NETWORK_WARNING) "\n長押しでWi-Fi設定" else ""
+            standbyPrimaryTitle.text = when (st.errorSeverity) {
+                ErrorSeverity.NONE -> st.museName
+                ErrorSeverity.NETWORK_WARNING -> "接続エラー\n長押しで\nWi-Fi設定"
+                else -> "接続エラー"
+            }
             standbyPrimaryCard.setOnClickListener {
                 when (st.errorSeverity) {
                     ErrorSeverity.AUTH_REQUIRED -> EchoMuseRuntime.openSetupStep(2)

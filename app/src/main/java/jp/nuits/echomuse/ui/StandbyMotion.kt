@@ -5,18 +5,22 @@ import android.os.SystemClock
 import android.view.View
 import kotlin.random.Random
 
+/**
+ * Prevents burn-in: nudges everything by a few pixels every 30 seconds, and every 5 to 10 minutes
+ * fades out and swaps the sides of the clock column and the agenda panel.
+ */
 internal class StandbyMotion(
     private val panel: View,
     private val lake: View,
     private val shade: View,
-    private val portrait: View,
-    private val clock: View,
-    private val talk: View,
-    private val icons: List<View>,
+    private val main: View,
+    private val agenda: View,
+    private val mainShift: Float,
+    private val agendaShift: Float,
 ) {
-    private var left = false
+    private var swapped = false
     private var held = false
-    private var nextWalk = 0L
+    private var nextSwap = 0L
     private var nextShift = 0L
     private var drift = 0
     private val shifts = listOf(4f to -3f, -3f to 4f, 3f to 3f, -4f to -4f)
@@ -31,7 +35,7 @@ internal class StandbyMotion(
         panel.animate().cancel()
         if (animator.isStarted) animator.end()
         held = false
-        nextWalk = 0L
+        nextSwap = 0L
     }
 
     fun tick(active: Boolean, night: Boolean) {
@@ -41,13 +45,13 @@ internal class StandbyMotion(
         }
         if (held || animator.isStarted) return
         val now = SystemClock.uptimeMillis()
-        if (nextWalk == 0L) {
-            nextWalk = now + Random.nextLong(300_000, 600_001)
+        if (nextSwap == 0L) {
+            nextSwap = now + Random.nextLong(300_000, 600_001)
             nextShift = now + 30_000
         }
-        if (now >= nextWalk) {
-            nextWalk = now + Random.nextLong(300_000, 600_001)
-            start(night)
+        if (now >= nextSwap) {
+            nextSwap = now + Random.nextLong(300_000, 600_001)
+            swap(night)
         } else if (now >= nextShift) {
             val (x, y) = shifts[drift]
             drift = (drift + 1) % shifts.size
@@ -56,36 +60,24 @@ internal class StandbyMotion(
         }
     }
 
-    private fun start(night: Boolean) {
-        left = !left
-        val order = if (left) icons else icons.reversed()
-        animator.duration = if (night) 4200 else 3200
+    private fun swap(night: Boolean) {
+        swapped = !swapped
+        animator.duration = if (night) 3200 else 1800
         animator.removeAllUpdateListeners()
         animator.addUpdateListener {
             val t = it.animatedFraction
-            val x = if (left) t else 1f - t
-            val lift = (minOf(t, 1 - t) * 3.8f).coerceAtMost(1f)
-            val hop = if (night) 0f else kotlin.math.sin(t * Math.PI * 6).toFloat() * lift
+            val x = if (swapped) t else 1f - t
             lake.translationX = 55 - 110 * x
             shade.alpha = x
-            // Clock above the portrait, talk button below, in both directions.
-            portrait.move(-480 * x, 48 * lift + 12 * hop, 1 - .49f * lift, 3 * hop)
-            clock.move(442 * x, -104 * lift, 1 - .48f * lift, -3 * hop)
-            talk.move(442 * x, 35 * lift, 1 - .4f * lift, 0f)
-            order.forEachIndexed { i, icon ->
-                val u = ((t - .045f * i) / .91f).coerceIn(0f, 1f)
-                icon.move(442 * (if (left) u else 1 - u), -14 * lift + 5 * hop,
-                    1 - .2f * lift, 6 * hop)
+            val alpha = kotlin.math.abs(1f - 2f * t)
+            main.alpha = alpha
+            agenda.alpha = alpha
+            // Move only while invisible, so the two halves never cross each other.
+            if (t >= .5f) {
+                main.translationX = if (swapped) mainShift else 0f
+                agenda.translationX = if (swapped) agendaShift else 0f
             }
         }
         animator.start()
-    }
-
-    private fun View.move(x: Float, y: Float, scale: Float, angle: Float) {
-        translationX = x
-        translationY = y
-        scaleX = scale
-        scaleY = scale
-        rotation = angle
     }
 }

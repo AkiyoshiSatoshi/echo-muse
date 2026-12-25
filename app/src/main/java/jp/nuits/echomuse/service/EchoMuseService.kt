@@ -83,6 +83,9 @@ import jp.nuits.muse.wakeword.PreRollFrameBuffer
 import jp.nuits.muse.wakeword.WakeSensitivity
 import jp.nuits.muse.wakeword.WakeWordDetector
 import org.json.JSONObject
+import jp.nuits.echomuse.calendar.CalendarEvent
+import jp.nuits.echomuse.calendar.CalendarFeed
+import jp.nuits.echomuse.calendar.CalendarSettings
 import jp.nuits.echomuse.home.AcStateStore
 import jp.nuits.echomuse.schedule.MuseReply
 import jp.nuits.echomuse.schedule.RoutineExecutor
@@ -154,6 +157,8 @@ data class EchoMuseUiState(
     val timersText: String = "",
     /** Ringing timer or running routine. Non-empty shows a tap-to-stop overlay on standby. */
     val alertText: String = "",
+    /** Google Calendar agenda. Null until a calendar is registered. */
+    val calendar: CalendarState? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -186,9 +191,18 @@ data class EchoMuseUiState(
         get() = setupOverrideStep ?: if (!hasSdkToken) 1 else if (!isPaired) 2 else 3
 }
 
+/** Upcoming events plus how fresh they are. Old events stay visible while refreshing fails. */
+data class CalendarState(
+    val events: List<CalendarEvent> = emptyList(),
+    val updatedAtMs: Long = 0L,
+    val failed: Boolean = false,
+)
+
 @SuppressLint("StaticFieldLeak")
 object EchoMuseRuntime {
     private const val TAG = "EchoMuse"
+    private const val CALENDAR_REFRESH_MS = 15 * 60_000L
+    private const val CALENDAR_RETRY_MS = 2 * 60_000L
     private val runtimeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e(TAG, "Unhandled background coroutine exception", throwable)
     }
@@ -203,6 +217,9 @@ object EchoMuseRuntime {
     private var homeSettings: HomeSettings? = null
     private var scheduleBook: ScheduleBook? = null
     private var scheduleLoopJob: Job? = null
+    private var calendarSettings: CalendarSettings? = null
+    private var calendarLoopJob: Job? = null
+    private val calendarWake = Channel<Unit>(Channel.CONFLATED)
     private val scheduleWake = Channel<Unit>(Channel.CONFLATED)
     private val routineMutex = Mutex()
     @Volatile
@@ -374,6 +391,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 store = GadgetStateStore(dir)
                 homeSettings = HomeSettings(File(ctx.filesDir, "home"))
                 scheduleBook = ScheduleBook(File(ctx.filesDir, "schedule.json"))
+                calendarSettings = CalendarSettings(File(ctx.filesDir, "calendar/feeds.json"))
             }
         }
         refreshStateFromDisk()
@@ -795,6 +813,28 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         errorSeverity = ErrorSeverity.NONE,
                     )
                 }
+            }
+            "calendar" -> {
+                val hour = 3_600_000L
+                val now = System.currentTimeMillis() / hour * hour
+                fun sample(title: String, inHours: Long, place: String = "") =
+                    CalendarEvent(title, now + inHours * hour, now + (inHours + 1) * hour, false, place)
+                val events = listOf(
+                    sample("歯医者", 2, "駅前クリニック"),
+                    sample("夕食の買い物", 4),
+                    sample("とても長い名前の予定が一行に収まるかの確認", 21),
+                    sample("家族で映画", 24),
+                    sample("大掃除", 45),
+                    sample("美容院", 70),
+                    sample("忘年会", 76),
+                )
+                _state.update { it.copy(calendar = CalendarState(events, System.currentTimeMillis())) }
+            }
+            "error" -> _state.update {
+                it.copy(
+                    errorSeverity = ErrorSeverity.NETWORK_WARNING,
+                    errorMessage = "Muse VMへの接続がタイムアウトしました。しばらくして再試行してください。",
+                )
             }
             "speaking" -> _state.update {
                 it.copy(
@@ -1571,6 +1611,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private fun ensureBackgroundLoops() {
         ensureScheduleLoop()
+        ensureCalendarLoop()
         ensureLinkLoop()
         ensureTokenRotationLoop()
         ensureAvatarSyncLoop()
@@ -2213,6 +2254,57 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         return result
     }
 
+    // ------------------------------------------------------------------ calendar
+
+    private fun ensureCalendarLoop() {
+        if (calendarLoopJob?.isActive == true) return
+        val settings = calendarSettings ?: return
+        calendarLoopJob = scope.launch {
+            val feed = CalendarFeed()
+            while (isActive) {
+                val urls = settings.load()
+                var waitMs = CALENDAR_REFRESH_MS
+                if (urls.isEmpty()) {
+                    _state.update { it.copy(calendar = null) }
+                } else {
+                    try {
+                        val events = feed.fetch(urls)
+                        // Dropped if the calendars changed while downloading; the wake signal reloads them.
+                        if (settings.load() == urls) {
+                            _state.update { it.copy(calendar = CalendarState(events, System.currentTimeMillis())) }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The address is a secret and may be in the message, so log only the kind of error.
+                        Log.w(TAG, "calendar refresh failed: ${e.javaClass.simpleName}")
+                        _state.update { it.copy(calendar = (it.calendar ?: CalendarState()).copy(failed = true)) }
+                        waitMs = CALENDAR_RETRY_MS
+                    }
+                }
+                withTimeoutOrNull(waitMs) { calendarWake.receive() }
+            }
+        }
+    }
+
+    /** Fetches now unless the agenda is already fresh. */
+    fun refreshCalendar() {
+        val updated = _state.value.calendar?.updatedAtMs ?: return
+        if (System.currentTimeMillis() - updated > 60_000L) calendarWake.trySend(Unit)
+    }
+
+    /** Registers one Google Calendar iCal address. Returns the number of calendars. */
+    fun addCalendar(url: String): Result<Int> = runCatching {
+        val settings = calendarSettings ?: throw IllegalStateException("not initialized")
+        settings.add(url).also { calendarWake.trySend(Unit) }
+    }
+
+    fun clearCalendars() {
+        calendarSettings?.clear()
+        _state.update { it.copy(calendar = null) }
+        calendarWake.trySend(Unit)
+    }
+
     // ------------------------------------------------------------------ timers & routines
 
     private fun ensureScheduleLoop() {
@@ -2740,6 +2832,8 @@ class AdminCommandReceiver : BroadcastReceiver() {
         const val ACTION_TOGGLE_WAKEWORD = "jp.nuits.echomuse.ACTION_TOGGLE_WAKEWORD"
         const val ACTION_SET_SWITCHBOT = "jp.nuits.echomuse.ACTION_SET_SWITCHBOT"
         const val ACTION_CLEAR_SWITCHBOT = "jp.nuits.echomuse.ACTION_CLEAR_SWITCHBOT"
+        const val ACTION_ADD_CALENDAR = "jp.nuits.echomuse.ACTION_ADD_CALENDAR"
+        const val ACTION_CLEAR_CALENDAR = "jp.nuits.echomuse.ACTION_CLEAR_CALENDAR"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
@@ -2793,6 +2887,16 @@ class AdminCommandReceiver : BroadcastReceiver() {
             }
             ACTION_CLEAR_SWITCHBOT -> {
                 EchoMuseRuntime.clearSwitchBotCredentials()
+                resultCode = 0
+                resultData = "OK: cleared"
+            }
+            ACTION_ADD_CALENDAR -> {
+                val res = EchoMuseRuntime.addCalendar(intent.getStringExtra("url") ?: "")
+                resultCode = if (res.isSuccess) 0 else 1
+                resultData = res.fold({ "OK: $it calendar(s)" }, { "ERROR: ${it.message}" })
+            }
+            ACTION_CLEAR_CALENDAR -> {
+                EchoMuseRuntime.clearCalendars()
                 resultCode = 0
                 resultData = "OK: cleared"
             }
