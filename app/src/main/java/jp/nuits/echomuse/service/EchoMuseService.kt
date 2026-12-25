@@ -37,6 +37,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -379,6 +380,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Air conditioner `set` takes temperature (16-30), mode (auto/cool/dry/fan/heat) and fan (auto/low/medium/high); omitted values keep the last setting. TVs support volume and channel actions, lights support brightness steps.
 - Infrared appliances give no feedback: say the command was sent, not that the appliance is confirmed on or off. On ambiguous, ask which device. On not_configured, tell the user SwitchBot is not set up on this device.
 - `timer.set` starts a countdown that rings until tapped. `routine.add` saves a daily routine (e.g. read top news at 06:00 via type ask_muse with a prompt; when it runs you get that prompt as a chat and your reply is read aloud). Before routine.add/update/remove, read back name, time, days and action and get a yes. On conflict suggest another time.
+- Calendar changes requested on this shared family device: before you add, edit or delete any event through any calendar connector, read back the calendar, title, date, weekday and time (for edits, old and new values; for repeating events, one or all) and ask the speaker to approve. Act only after a clear yes to that exact content. If anything changes, confirm again. No answer or an unclear answer means do nothing. Never change the calendar from an automated routine request.
 - On permission_required, explain the requested access and ask the user to allow it and return to Echo Muse. On permission_pending, wait for the user. Do not repeat the command or claim success. The device retries once on return and displays the result locally."""
 
     fun initialize(context: Context) {
@@ -2261,6 +2263,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (calendarLoopJob?.isActive == true) return
         val settings = calendarSettings ?: return
         calendarLoopJob = scope.launch {
+            launch { refreshCalendarAfterCalls() }
             val feed = CalendarFeed()
             while (isActive) {
                 val urls = settings.load()
@@ -2273,6 +2276,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         // Dropped if the calendars changed while downloading; the wake signal reloads them.
                         if (settings.load() == urls) {
                             _state.update { it.copy(calendar = CalendarState(events, System.currentTimeMillis())) }
+                            Log.i(TAG, "calendar refreshed: ${events.size} events")
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -2284,6 +2288,18 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     }
                 }
                 withTimeoutOrNull(waitMs) { calendarWake.receive() }
+            }
+        }
+    }
+
+    /** Shows events added by talking to Muse without waiting for the regular refresh. */
+    private suspend fun refreshCalendarAfterCalls() {
+        state.map { it.callPhase != CallPhase.IDLE }.distinctUntilChanged().drop(1).collectLatest { inCall ->
+            if (inCall) return@collectLatest
+            // Muse may still be saving when the call ends, and Google's export can lag, so look twice.
+            for (waitMs in longArrayOf(5_000L, 40_000L)) {
+                delay(waitMs)
+                calendarWake.trySend(Unit)
             }
         }
     }

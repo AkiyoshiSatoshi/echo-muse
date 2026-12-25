@@ -47,6 +47,7 @@ class DeviceControlsTest {
         assertTrue(description.guide.contains("sdk_version"))
         assertTrue(description.guide.contains("sound.play"))
         assertTrue(description.guide.contains("home.list"))
+        assertTrue(description.guide.contains("before you add, edit or delete any event"))
 
         val names = dummyCommands().map { it.name }.toSet()
         assertEquals(
