@@ -269,4 +269,5 @@ Echo Show 5 を、Alexa の代わりに Muse が常駐する専用スマート�
 - `calendar/IcsParser.kt`: iCal の解析。繰り返し（日・週・月・年、間隔、回数、終了日、第 n 曜日）、個別の変更・取り消し、終日・複数日、タイムゾーンに対応
 - `calendar/CalendarFeed.kt`: URL の保存（`files/calendar/feeds.json`、最大 5 件）と取得。URL はパスワードと同じ扱いで、ログに出さない
 - 登録: `scripts/set-calendar.sh`（`--clear` で全削除）
+- Muse の休止中は全画面の案内をやめ、時計・予定・タイマーを表示したまま、キャラクターの位置に「Muse は休止中です」と復帰方法を出す
 - 未対応: 予定の追加・変更、Muse との会話での予定の参照

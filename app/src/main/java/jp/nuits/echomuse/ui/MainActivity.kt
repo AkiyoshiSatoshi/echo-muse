@@ -264,7 +264,6 @@ class MainActivity : Activity() {
 
     // Mode containers
     private lateinit var standbyContainer: FrameLayout
-    private lateinit var suspendedPanel: FrameLayout
     private lateinit var callContainer: FrameLayout
     private lateinit var setupContainer: FrameLayout
     private lateinit var settingsOverlay: FrameLayout
@@ -542,7 +541,6 @@ class MainActivity : Activity() {
         standbyContainer = buildStandbyLayout()
         callContainer = buildCallLayout()
         setupContainer = buildSetupLayout()
-        suspendedPanel = buildSuspendedLayout()
         settingsOverlay = buildSettingsOverlay()
 
         perimeterView = PerimeterFrameView(this)
@@ -555,7 +553,6 @@ class MainActivity : Activity() {
         rootFrame.addView(standbyContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        rootFrame.addView(suspendedPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(perimeterView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(dimScrimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -604,24 +601,6 @@ class MainActivity : Activity() {
             walk.touch(false)
         }
         return handled
-    }
-
-    private fun buildSuspendedLayout() = FrameLayout(this).apply {
-        visibility = View.GONE
-        addView(ImageView(context).apply {
-            setImageResource(R.drawable.lake)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }, MATCH_PARENT, MATCH_PARENT)
-        addView(View(context).apply { setBackgroundColor(0xB509152D.toInt()) }, MATCH_PARENT, MATCH_PARENT)
-        place(label("Echo Muse", 24, true).apply { icon(R.drawable.ic_wave, 34, mint) }, 36, 24, 180, 54)
-        place(roundButton(R.drawable.ic_gear, "設定") {
-            renderSettings(EchoMuseRuntime.state.value)
-            settingsOverlay.visibility = View.VISIBLE
-        }, 866, 24, 54, 54)
-        place(label("Muse は休止中です", 46, true), 0, 91, 960, 66)
-        place(label("スマートフォンか PC で公式サイトを開いてください", 30), 0, 170, 960, 54)
-        place(label("muse.ai", 88, true).apply { setTextColor(mint) }, 0, 230, 960, 114)
-        place(label("同じアカウントでログインしてください。復帰後、自動で再接続します", 24), 0, 383, 960, 48)
     }
 
     private fun buildStandbyLayout() = FrameLayout(this).apply {
@@ -1153,19 +1132,17 @@ class MainActivity : Activity() {
         perimeterView.setSignal(sig, applyLowBrightness)
         perimeterView.setCountdown(if (sig == PerimeterFrameView.SignalMode.LISTENING) st.hangupSeconds else 0)
 
-        val showSuspended = stage == ScreenStage.STANDBY && st.suspendedVmId != null
-        suspendedPanel.visibility = if (showSuspended) View.VISIBLE else View.GONE
-        standbyContainer.visibility = if (stage == ScreenStage.STANDBY && !showSuspended) View.VISIBLE else View.GONE
+        standbyContainer.visibility = if (stage == ScreenStage.STANDBY) View.VISIBLE else View.GONE
         callContainer.visibility = if (stage == ScreenStage.CALL) View.VISIBLE else View.GONE
         setupContainer.visibility = if (stage == ScreenStage.SETUP) View.VISIBLE else View.GONE
 
-        if (stage != ScreenStage.STANDBY || showSuspended) walk.stop()
+        if (stage != ScreenStage.STANDBY) walk.stop()
         // The live H.264 decoder and local avatar clips share the hardware decoder.
         if (stage == ScreenStage.SETUP || (stage == ScreenStage.CALL && st.videoCallEnabled)) releaseClip()
         ensureStillBitmapLoaded(st.avatarAssets)
 
         when (stage) {
-            ScreenStage.STANDBY -> if (!showSuspended) renderStandby(st) else releaseClip()
+            ScreenStage.STANDBY -> renderStandby(st)
             ScreenStage.CALL -> renderCall(st)
             ScreenStage.SETUP -> renderSetup(st)
         }
@@ -1174,22 +1151,26 @@ class MainActivity : Activity() {
 
     private fun renderStandby(st: EchoMuseUiState) {
         val muted = st.hardwareMicMuted
-        val blocked = muted && st.errorSeverity == ErrorSeverity.NONE
+        // Suspended Muse: the clock, agenda and timers keep working, only talking is unavailable.
+        val asleep = st.suspendedVmId != null && st.errorSeverity != ErrorSeverity.AUTH_REQUIRED
+        val failed = !asleep && st.errorSeverity != ErrorSeverity.NONE
+        val blocked = muted && !asleep && !failed
         standbyPrimaryCard.isEnabled = !blocked
         talk.isEnabled = !blocked
-        val action = when (st.errorSeverity) {
-            ErrorSeverity.AUTH_REQUIRED -> "再ペアリングを開始"
-            ErrorSeverity.NETWORK_WARNING -> "再接続"
+        val action = when {
+            asleep || st.errorSeverity == ErrorSeverity.NETWORK_WARNING -> "再接続"
+            st.errorSeverity == ErrorSeverity.AUTH_REQUIRED -> "再ペアリングを開始"
             else -> if (blocked) "本体上部のボタンでマイクをON" else "タップして話す"
         }
         if (talk.text != action) {
             talk.text = action
-            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 10 else 21
+            val canTalk = !blocked && !asleep && !failed
+            val inset = if (canTalk) 21 else 10
             talk.setPadding(inset, 0, inset, 0)
             talk.background = roundedBg(if (blocked) 0x20FFFFFF else mint, 37f)
             talk.setTextColor(if (blocked) Color.WHITE else ink)
-            if (blocked || st.errorSeverity != ErrorSeverity.NONE) talk.setCompoundDrawables(null, null, null, null)
-            else talk.icon(R.drawable.ic_mic, 26, ink)
+            if (canTalk) talk.icon(R.drawable.ic_mic, 26, ink)
+            else talk.setCompoundDrawables(null, null, null, null)
         }
         if (micState.tag != muted) {
             micState.tag = muted
@@ -1205,9 +1186,12 @@ class MainActivity : Activity() {
             standbyNightBtn.contentDescription = if (st.nightDimEnabled) "通常の明るさ" else "夜間モード"
         }
         // The avatar circle is too small for error details, so they go next to it.
-        val failed = st.errorSeverity != ErrorSeverity.NONE
         pinnedNoticeView.text = listOf(
-            if (failed) st.errorMessage else st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" },
+            when {
+                asleep -> "スマホか PC で\nmuse.ai を開くと\n復帰します"
+                failed -> st.errorMessage
+                else -> st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" }
+            },
             st.timersText,
         ).filter { it.isNotEmpty() }.joinToString("\n")
         renderCalendar(st)
@@ -1218,7 +1202,7 @@ class MainActivity : Activity() {
             alertOverlay.text = alert + "\n\nタップで停止"
             alertOverlay.visibility = View.VISIBLE
         }
-        val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
+        val hasAvatar = !asleep && !failed && st.avatarAssets.hasAnyMedia
         standbyPrimaryTitle.visibility = if (hasAvatar) View.GONE else View.VISIBLE
         if (hasAvatar) {
             if (loadedStillBitmap != null) {
@@ -1236,20 +1220,21 @@ class MainActivity : Activity() {
             releaseClip()
             standbyAvatarVideo.visibility = View.GONE
             standbyAvatarImage.visibility = View.GONE
-            standbyPrimaryTitle.text = when (st.errorSeverity) {
-                ErrorSeverity.NONE -> st.museName
-                ErrorSeverity.NETWORK_WARNING -> "接続エラー\n長押しで\nWi-Fi設定"
+            standbyPrimaryTitle.text = when {
+                asleep -> "Muse は\n休止中です"
+                !failed -> st.museName
+                st.errorSeverity == ErrorSeverity.NETWORK_WARNING -> "接続エラー\n長押しで\nWi-Fi設定"
                 else -> "接続エラー"
             }
             standbyPrimaryCard.setOnClickListener {
-                when (st.errorSeverity) {
-                    ErrorSeverity.AUTH_REQUIRED -> EchoMuseRuntime.openSetupStep(2)
-                    ErrorSeverity.NETWORK_WARNING -> EchoMuseRuntime.reconnectNow()
+                when {
+                    asleep || st.errorSeverity == ErrorSeverity.NETWORK_WARNING -> EchoMuseRuntime.reconnectNow()
+                    st.errorSeverity == ErrorSeverity.AUTH_REQUIRED -> EchoMuseRuntime.openSetupStep(2)
                     else -> EchoMuseRuntime.startVoiceCall()
                 }
             }
             standbyPrimaryCard.setOnLongClickListener(null)
-            if (st.errorSeverity == ErrorSeverity.NETWORK_WARNING) {
+            if (failed && st.errorSeverity == ErrorSeverity.NETWORK_WARNING) {
                 standbyPrimaryCard.setOnLongClickListener {
                     startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
                     true

@@ -830,6 +830,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 )
                 _state.update { it.copy(calendar = CalendarState(events, System.currentTimeMillis())) }
             }
+            "suspended" -> _state.update { it.copy(suspendedVmId = "preview") }
             "error" -> _state.update {
                 it.copy(
                     errorSeverity = ErrorSeverity.NETWORK_WARNING,
