@@ -69,15 +69,18 @@ adb shell twrp install /sdcard/update.zip
 ```sh
 adb shell getprop sys.boot_completed        # 1 なら起動完了
 adb root
-adb shell cmd wifi force-country-code enabled JP
-adb shell cmd wifi get-country-code
 adb remount
+# 国コード JP を固定する（cmd wifi force-country-code は再起動で消えるため使わない）
+adb pull /system/vendor/build.prop backups/lineage-vendor-build.prop.orig
+adb shell "grep -q '^ro.boot.wificountrycode=' /system/vendor/build.prop || echo 'ro.boot.wificountrycode=JP' >> /system/vendor/build.prop"
 adb push scripts/gpio-privacy-button.kl /system/usr/keylayout/gpio-privacy-button.kl
 adb shell chmod 644 /system/usr/keylayout/gpio-privacy-button.kl
 adb shell pm list features | grep -i bluetooth   # bluetooth_le が出るか確認
 adb reboot
+adb shell cmd wifi get-country-code         # 再起動後に JP と出ること
 ```
 
+- `adb root` には、開発者向けオプションの「ルート権限でのデバッグ」をオンにする必要がある
 - `android.hardware.bluetooth_le` が一覧に**出なければ**、Muse アプリとの BLE ペアリングができない。出力を Claude に貼れば修正手順を用意する（`/vendor/etc/permissions/` への宣言ファイルの追加で対応する見込み）
 - ここで初めて Wi-Fi に接続してよい（LineageOS の設定画面から接続する）
 
@@ -86,11 +89,13 @@ adb reboot
 ```sh
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-scripts/set-sdk-token.sh mgst_xxxxxxxx... --open-pairing
+adb shell am start -n jp.nuits.echomuse/.ui.MainActivity   # 初回起動。マイクと位置情報を許可する
+scripts/set-sdk-token.sh --open-pairing                     # トークンは伏せて入力する
 ```
 
 その後、スマホの Muse アプリで Settings > Devices > Developer mode > **Allow community devices** をオンにし、＋ から `MuseGadgetXXXXXX` を選ぶ。
 
 ## 困ったとき
+- USB には見えるのに `adb devices` が空（macOS）: `adb kill-server && ADB_LIBUSB=1 adb start-server` で libusb 方式に切り替える
 - fastboot が認識されない: ケーブルを替える（データ通信対応か）、Mac 本体のポートに直接挿す、`fastboot devices` を再実行する
 - 判断に迷ったら、**先に進まずに**画面の表示とコマンドの出力を Claude に共有する

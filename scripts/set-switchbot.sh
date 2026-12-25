@@ -3,6 +3,8 @@
 # 使い方: scripts/set-switchbot.sh          （入力を求められる。画面には表示されない）
 #         scripts/set-switchbot.sh --clear  （登録を削除する）
 set -euo pipefail
+# macOS ではネイティブ USB 方式で Echo を検出できないことがあるため libusb を使う（adb サーバー起動時に有効）
+[[ "$(uname)" == Darwin ]] && export ADB_LIBUSB="${ADB_LIBUSB:-1}"
 command -v adb >/dev/null || { echo "adb が見つかりません (brew install --cask android-platform-tools)" >&2; exit 1; }
 recv="-n jp.nuits.echomuse/.service.AdminCommandReceiver"
 
